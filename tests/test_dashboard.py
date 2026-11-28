@@ -166,3 +166,79 @@ def test_p7_a6_pipeline_stop_emits_stream_ok_false():
 
     assert len(after_stop) >= 1
     assert after_stop[-1]["args"][0]["stream_ok"] is False
+
+
+def test_sidebar_top_down_and_web_calibration_apis(tmp_path):
+    """Sidebar UI, top_down_data event, grid toggle, and web calibration endpoints work."""
+    cfg = _make_test_cfg(max_send_fps=15)
+    app, socketio, runner = create_dashboard_app(cfg=cfg, fake_pipeline=FakePipeline(fps=25.0))
+    http = app.test_client()
+    sock = socketio.test_client(app)
+
+    # Sidebar controls present in HTML
+    html = http.get("/").data.decode("utf-8")
+    assert "Top-Down View" in html
+    assert "Web Calibration" in html
+
+    # Grid toggle API
+    r_grid = http.post("/api/grid", json={"show_grid": True})
+    assert r_grid.status_code == 200
+    assert r_grid.get_json()["show_grid"] is True
+    assert runner.show_grid is True
+
+    # Calibration status & snapshot
+    r_status = http.get("/api/calibration/status")
+    assert r_status.status_code == 200
+    assert "camera_id" in r_status.get_json()
+
+    r_snap = http.post("/api/calibration/snapshot")
+    assert r_snap.status_code == 200
+    snap = r_snap.get_json()
+    assert snap["ok"] is True
+    assert snap["width"] == 640 and snap["height"] == 360
+
+    # Compute homography from 4 non-collinear points
+    pix_pts = [[100.0, 300.0], [500.0, 300.0], [180.0, 180.0], [420.0, 180.0]]
+    w_pts = [[0.0, 2.0], [1.0, 2.0], [0.0, 3.0], [1.0, 3.0]]
+    r_comp = http.post(
+        "/api/calibration/compute",
+        json={"pixel_pts": pix_pts, "world_pts": w_pts, "image_width": 640, "image_height": 360},
+    )
+    assert r_comp.status_code == 200
+    comp = r_comp.get_json()
+    assert comp["ok"] is True
+    assert len(comp["H"]) == 3
+    assert comp["mean_error_m"] < 1e-4
+
+    # Save calibration JSON to tmp_path
+    out_json = tmp_path / "web_calib.json"
+    r_save = http.post(
+        "/api/calibration/save",
+        json={
+            "camera_id": "test_cam",
+            "image_width": 640,
+            "image_height": 360,
+            "H": comp["H"],
+            "pixel_pts": pix_pts,
+            "world_pts": w_pts,
+            "camera_xy": [0.5, 0.0],
+            "camera_height_m": 1.5,
+            "output_path": str(out_json),
+        },
+    )
+    assert r_save.status_code == 200
+    assert out_json.is_file()
+
+    # Verify top_down_data Socket.IO event is emitted
+    runner.start()
+    try:
+        time.sleep(0.25)
+        pkts = sock.get_received()
+    finally:
+        runner.stop()
+        sock.disconnect()
+
+    td_pkts = [p for p in pkts if p["name"] == "top_down_data"]
+    assert len(td_pkts) >= 1
+    assert "objects" in td_pkts[-1]["args"][0]
+

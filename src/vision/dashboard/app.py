@@ -9,18 +9,25 @@ from __future__ import annotations
 
 import base64
 import collections
+import csv
 import logging
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Sequence
 
 import cv2
 import numpy as np
-from flask import Flask, jsonify, render_template
+from flask import Flask, jsonify, render_template, request
 from flask_socketio import SocketIO
 
-from vision.calibration import CalibrationData, world_to_pixel
+from vision.calibration import (
+    CalibrationData,
+    compute_homography,
+    leave_one_out_errors,
+    reprojection_errors,
+    world_to_pixel,
+)
 from vision.capture import FrameSource
 from vision.config import AppConfig
 from vision.pipeline import VisionPipeline
@@ -276,6 +283,8 @@ class DashboardRunner:
         self.show_grid = show_grid
 
         self.slot = LatestFrameSlot()
+        self._raw_lock = threading.Lock()
+        self._latest_raw_frame: np.ndarray | None = None
         self._stop_event = threading.Event()
         self._pipeline_thread: threading.Thread | None = None
         self._emitter_thread: threading.Thread | None = None
@@ -287,6 +296,11 @@ class DashboardRunner:
         self._frames_processed = 0
         self._last_emitted_seq = 0
         self._emitted_stream_lost = False
+
+    def get_raw_frame(self) -> np.ndarray | None:
+        """Return a copy of the latest unannotated BGR frame, if available."""
+        with self._raw_lock:
+            return self._latest_raw_frame.copy() if self._latest_raw_frame is not None else None
 
     @property
     def is_running(self) -> bool:
@@ -400,6 +414,9 @@ class DashboardRunner:
             self._latest_fps = sum(fps_hist) / len(fps_hist) if fps_hist else 0.0
             self._frames_processed += 1
 
+            with self._raw_lock:
+                self._latest_raw_frame = frame.copy()
+
             annotated = annotate_dashboard_frame(
                 frame=frame,
                 measurements=measurements,
@@ -437,6 +454,30 @@ class DashboardRunner:
                         "stream_ok": bool(stream_ok),
                     }
                     self.socketio.emit("frame_data", payload)
+                    calib = self.pipeline.calibration if self.pipeline is not None else None
+                    self.socketio.emit(
+                        "top_down_data",
+                        {
+                            "camera_xy": calib.camera_xy if calib is not None else [1.0, 0.0],
+                            "world_pts": calib.world_pts if calib is not None else [],
+                            "max_range_m": self.cfg.geometry.max_range_m,
+                            "objects": [
+                                {
+                                    "id": m.obj.track_id,
+                                    "cls": m.obj.cls,
+                                    "world_xy": (
+                                        [round(m.world_xy[0], 3), round(m.world_xy[1], 3)]
+                                        if m.world_xy is not None
+                                        else None
+                                    ),
+                                    "distance_m": round(m.distance_m, 3) if m.distance_m is not None else None,
+                                    "in_range": bool(m.in_range),
+                                    "proximity": m.proximity,
+                                }
+                                for m in measurements
+                            ],
+                        },
+                    )
                     if not stream_ok:
                         self._emitted_stream_lost = True
                     else:
@@ -488,5 +529,144 @@ def create_dashboard_app(
             "camera_connected": runner.camera_connected,
             "stream_ok": runner.stream_ok,
         })
+
+    @app.route("/api/grid", methods=["POST"])
+    def toggle_grid():
+        body = request.get_json(silent=True) or {}
+        if "show_grid" in body:
+            runner.show_grid = bool(body["show_grid"])
+        else:
+            runner.show_grid = not runner.show_grid
+        return jsonify({"show_grid": runner.show_grid})
+
+    @app.route("/api/calibration/status")
+    def calibration_status():
+        calib = runner.pipeline.calibration if runner.pipeline is not None else None
+        cam_id = calib.camera_id if calib is not None else app_cfg.camera.camera_id
+        points_csv = Path(f"data/calibration/{cam_id}_points.csv")
+        default_points: list[dict[str, Any]] = []
+        if points_csv.is_file():
+            with open(points_csv, "r", encoding="utf-8") as f:
+                for row in csv.DictReader(f):
+                    default_points.append({
+                        "label": row["label"].strip(),
+                        "X": float(row["X"]),
+                        "Y": float(row["Y"]),
+                    })
+        return jsonify({
+            "has_calibration": calib is not None,
+            "camera_id": cam_id,
+            "image_width": calib.image_width if calib is not None else app_cfg.camera.width,
+            "image_height": calib.image_height if calib is not None else app_cfg.camera.height,
+            "camera_xy": calib.camera_xy if calib is not None else [1.0, 0.0],
+            "camera_height_m": calib.camera_height_m if calib is not None else 1.5,
+            "world_pts": calib.world_pts if calib is not None else [],
+            "max_range_m": app_cfg.geometry.max_range_m,
+            "default_points": default_points,
+        })
+
+    @app.route("/api/calibration/snapshot", methods=["POST"])
+    def calibration_snapshot():
+        frame = runner.get_raw_frame()
+        if frame is None and runner.fake_pipeline is not None:
+            frame, _, _ = runner.fake_pipeline.next_step()
+        if frame is None:
+            return jsonify({"ok": False, "error": "No frame available from camera yet."}), 503
+
+        h, w = frame.shape[:2]
+        ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+        if not ok:
+            return jsonify({"ok": False, "error": "Failed to encode snapshot JPEG."}), 500
+        b64 = base64.b64encode(buf.tobytes()).decode("ascii")
+        return jsonify({"ok": True, "jpeg": b64, "width": w, "height": h})
+
+    @app.route("/api/calibration/compute", methods=["POST"])
+    def calibration_compute():
+        body = request.get_json(silent=True) or {}
+        pixel_pts = body.get("pixel_pts", [])
+        world_pts = body.get("world_pts", [])
+        width = int(body.get("image_width", app_cfg.camera.width))
+        height = int(body.get("image_height", app_cfg.camera.height))
+
+        try:
+            H = compute_homography(pixel_pts, world_pts)
+            stats = reprojection_errors(H, pixel_pts, world_pts)
+            loo = leave_one_out_errors(pixel_pts, world_pts) if len(pixel_pts) >= 5 else None
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+
+        # Project 1m metric grid lines inside image bounds for visual preview
+        xs = [float(p[0]) for p in world_pts]
+        ys = [float(p[1]) for p in world_pts]
+        x_min, x_max = min(xs) - 0.5, max(xs) + 0.5
+        y_min, y_max = max(0.2, min(ys) - 0.5), max(ys) + 1.0
+        grid_lines: list[list[list[float]]] = []
+
+        for x in np.arange(np.floor(x_min), np.ceil(x_max) + 0.1, 1.0):
+            line = []
+            for y in np.linspace(y_min, y_max, 25):
+                try:
+                    u, v = world_to_pixel(H, (float(x), float(y)))
+                    if 0 <= u < width and 0 <= v < height:
+                        line.append([round(u, 1), round(v, 1)])
+                except ValueError:
+                    pass
+            if len(line) >= 2:
+                grid_lines.append(line)
+
+        for y in np.arange(np.floor(y_min), np.ceil(y_max) + 0.1, 1.0):
+            line = []
+            for x in np.linspace(x_min, x_max, 25):
+                try:
+                    u, v = world_to_pixel(H, (float(x), float(y)))
+                    if 0 <= u < width and 0 <= v < height:
+                        line.append([round(u, 1), round(v, 1)])
+                except ValueError:
+                    pass
+            if len(line) >= 2:
+                grid_lines.append(line)
+
+        return jsonify({
+            "ok": True,
+            "H": H.tolist(),
+            "mean_error_m": stats["mean_error_m"],
+            "max_error_m": stats["max_error_m"],
+            "mean_error_px": stats["mean_error_px"],
+            "errors_m": stats["errors_m"],
+            "mean_loo_error_m": loo["mean_loo_error_m"] if loo is not None else None,
+            "grid_lines": grid_lines,
+        })
+
+    @app.route("/api/calibration/save", methods=["POST"])
+    def calibration_save():
+        body = request.get_json(silent=True) or {}
+        camera_id = str(body.get("camera_id", app_cfg.camera.camera_id)).strip()
+        if not camera_id:
+            return jsonify({"ok": False, "error": "camera_id is required"}), 400
+
+        try:
+            calib_data = CalibrationData(
+                camera_id=camera_id,
+                image_width=int(body["image_width"]),
+                image_height=int(body["image_height"]),
+                H=body["H"],
+                pixel_pts=body["pixel_pts"],
+                world_pts=body["world_pts"],
+                camera_xy=[float(body["camera_xy"][0]), float(body["camera_xy"][1])],
+                camera_height_m=float(body["camera_height_m"]),
+                notes=str(body.get("notes", "Calibrated via Web Dashboard")),
+            )
+        except Exception as exc:
+            return jsonify({"ok": False, "error": f"Invalid calibration payload: {exc}"}), 400
+
+        out_path = Path(body.get("output_path") or f"data/calibration/{camera_id}.json")
+        calib_data.save_json(out_path)
+
+        # Hot-reload into active pipeline if present
+        if runner.pipeline is not None:
+            runner.pipeline._calibration = calib_data
+            runner.pipeline._resolution_verified = False
+
+        return jsonify({"ok": True, "path": str(out_path), "camera_id": camera_id})
 
     return app, socketio, runner

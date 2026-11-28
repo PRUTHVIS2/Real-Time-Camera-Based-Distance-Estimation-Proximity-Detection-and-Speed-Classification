@@ -8,10 +8,12 @@
   <style>
     :root {
       --bg: #0f172a;
+      --sidebar: #111827;
       --card: #1e293b;
       --border: #334155;
       --text: #f8fafc;
       --muted: #94a3b8;
+      --accent: #38bdf8;
       --green: #22c55e;
       --red: #ef4444;
       --yellow: #eab308;
@@ -23,7 +25,70 @@
       font-family: system-ui, -apple-system, sans-serif;
       background: var(--bg);
       color: var(--text);
+      display: flex;
+      min-height: 100vh;
+    }
+    /* Sidebar */
+    .sidebar {
+      width: 245px;
+      flex-shrink: 0;
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
       padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .brand {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--accent);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .nav-group { display: flex; flex-direction: column; gap: 6px; }
+    .nav-label {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+    .nav-btn {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 9px 12px;
+      text-align: left;
+      font-size: 0.92rem;
+      cursor: pointer;
+    }
+    .nav-btn:hover { background: var(--card); }
+    .nav-btn.active {
+      background: var(--card);
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+    .toggle-row input { accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
+
+    /* Main Content */
+    .main {
+      flex: 1;
+      padding: 16px 20px;
+      min-width: 0;
     }
     header {
       display: flex;
@@ -33,14 +98,8 @@
       gap: 12px;
       margin-bottom: 14px;
     }
-    h1 { font-size: 1.25rem; margin: 0; }
-    .status-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      align-items: center;
-      font-size: 0.9rem;
-    }
+    h1 { font-size: 1.2rem; margin: 0; }
+    .status-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 0.85rem; }
     .pill {
       padding: 4px 10px;
       border-radius: 999px;
@@ -49,6 +108,7 @@
     }
     .pill.ok { border-color: var(--green); color: var(--green); }
     .pill.bad { border-color: var(--red); color: var(--red); }
+
     .alert-banner {
       display: none;
       background: #991b1b;
@@ -73,21 +133,24 @@
       text-align: center;
     }
     .stream-lost.visible { display: block; }
-    .grid {
+
+    .view-section { display: none; }
+    .view-section.active { display: block; }
+
+    .live-grid {
       display: grid;
-      grid-template-columns: 1.4fr 1fr;
+      grid-template-columns: 1.45fr 1fr;
       gap: 16px;
       align-items: start;
     }
-    @media (max-width: 960px) {
-      .grid { grid-template-columns: 1fr; }
-    }
+    .right-col { display: flex; flex-direction: column; gap: 16px; }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 12px;
     }
+    .card h2 { font-size: 0.95rem; margin: 0 0 10px 0; color: var(--muted); }
     .video-wrap img {
       width: 100%;
       height: auto;
@@ -96,22 +159,27 @@
       background: #020617;
       min-height: 240px;
     }
-    table {
+    #topdown-card { display: none; }
+    #topdown-card.visible { display: block; }
+    #topdown-canvas {
       width: 100%;
-      border-collapse: collapse;
-      font-size: 0.9rem;
+      max-width: 420px;
+      height: auto;
+      display: block;
+      margin: 0 auto;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 6px;
     }
-    th, td {
-      text-align: left;
-      padding: 8px 6px;
-      border-bottom: 1px solid var(--border);
-    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-weight: 600; }
     .badge {
       display: inline-block;
       padding: 2px 8px;
       border-radius: 999px;
-      font-size: 0.78rem;
+      font-size: 0.75rem;
       font-weight: 700;
       color: #020617;
     }
@@ -119,44 +187,202 @@
     .badge.TOO_CLOSE { background: var(--red); color: #fff; }
     .badge.OUT_OF_RANGE { background: var(--yellow); }
     .badge.UNKNOWN { background: var(--gray); color: #fff; }
+
+    /* Calibration View */
+    .calib-grid {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    .calib-canvas-wrap { position: relative; }
+    #calib-canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      cursor: crosshair;
+    }
+    #calib-loupe {
+      width: 140px;
+      height: 140px;
+      border: 2px solid var(--accent);
+      border-radius: 6px;
+      background: #020617;
+      display: block;
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    .btn {
+      background: #334155;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    .btn:hover { background: #475569; }
+    .btn.primary { background: #0284c7; border-color: var(--accent); font-weight: 600; }
+    .btn.success { background: #16a34a; border-color: var(--green); font-weight: 600; }
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+      font-size: 0.84rem;
+    }
+    .form-grid label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); }
+    .form-grid input, .pt-input {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 5px 7px;
+      font-size: 0.84rem;
+    }
+    .pt-input { width: 68px; }
+    .calib-status {
+      font-size: 0.84rem;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      margin-top: 8px;
+      color: var(--accent);
+    }
+
+    @media (max-width: 960px) {
+      body { flex-direction: column; }
+      .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
+      .live-grid, .calib-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <h1>Real-Time Distance, Proximity &amp; Speed Dashboard</h1>
-    <div class="status-bar">
-      <span id="conn-pill" class="pill bad">Disconnected</span>
-      <span class="pill">FPS: <strong id="fps-val">0.0</strong></span>
-      <span class="pill">Objects: <strong id="objs-val">0</strong></span>
-      <span class="pill">Too Close: <strong id="close-val">0</strong></span>
-    </div>
-  </header>
+  <aside class="sidebar">
+    <div class="brand">Vision Monitor</div>
 
-  <div id="alert-banner" class="alert-banner"></div>
-  <div id="stream-lost" class="stream-lost">Stream lost — waiting for camera frames...</div>
+    <div class="nav-group">
+      <div class="nav-label">Views</div>
+      <button id="nav-live" class="nav-btn active" onclick="switchView('live')">Live Monitor</button>
+      <button id="nav-calib" class="nav-btn" onclick="switchView('calib')">Web Calibration</button>
+    </div>
 
-  <div class="grid">
-    <div class="card video-wrap">
-      <img id="video-frame" alt="Live camera feed" />
+    <div class="nav-group">
+      <div class="nav-label">Display Options</div>
+      <label class="toggle-row">
+        <span>Top-Down View</span>
+        <input id="toggle-topdown" type="checkbox" checked />
+      </label>
+      <label class="toggle-row">
+        <span>Ground Grid Overlay</span>
+        <input id="toggle-grid" type="checkbox" />
+      </label>
     </div>
-    <div class="card">
-      <table>
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>Class</th>
-            <th>Distance</th>
-            <th>Proximity</th>
-            <th>Speed</th>
-            <th>Class</th>
-          </tr>
-        </thead>
-        <tbody id="obj-tbody">
-          <tr><td colspan="6" style="color: var(--muted);">Waiting for objects...</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
+  </aside>
+
+  <main class="main">
+    <header>
+      <h1>Real-Time Distance, Proximity &amp; Speed Dashboard</h1>
+      <div class="status-bar">
+        <span id="conn-pill" class="pill bad">Disconnected</span>
+        <span class="pill">FPS: <strong id="fps-val">0.0</strong></span>
+        <span class="pill">Objects: <strong id="objs-val">0</strong></span>
+        <span class="pill">Too Close: <strong id="close-val">0</strong></span>
+      </div>
+    </header>
+
+    <div id="alert-banner" class="alert-banner"></div>
+    <div id="stream-lost" class="stream-lost">Stream lost — waiting for camera frames...</div>
+
+    <!-- LIVE MONITOR VIEW -->
+    <section id="view-live" class="view-section active">
+      <div class="live-grid">
+        <div class="card video-wrap">
+          <h2>Live Camera Feed</h2>
+          <img id="video-frame" alt="Live camera feed" />
+        </div>
+
+        <div class="right-col">
+          <div id="topdown-card" class="card visible">
+            <h2>Top-Down Ground Map (metres)</h2>
+            <canvas id="topdown-canvas" width="360" height="360"></canvas>
+          </div>
+
+          <div class="card">
+            <h2>Tracked Objects</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Class</th>
+                  <th>Distance</th>
+                  <th>Proximity</th>
+                  <th>Speed</th>
+                  <th>Class</th>
+                </tr>
+              </thead>
+              <tbody id="obj-tbody">
+                <tr><td colspan="6" style="color: var(--muted);">Waiting for objects...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- WEB CALIBRATION VIEW -->
+    <section id="view-calib" class="view-section">
+      <div class="calib-grid">
+        <div class="card">
+          <h2>Calibration Canvas (Click ground marks in order)</h2>
+          <div class="btn-row">
+            <button class="btn primary" onclick="captureCalibSnapshot()">Capture Snapshot</button>
+            <button class="btn" onclick="undoCalibPoint()">Undo</button>
+            <button class="btn" onclick="resetCalibPoints()">Reset Clicks</button>
+            <button class="btn primary" onclick="computeWebHomography()">Compute H</button>
+            <button class="btn success" onclick="saveWebCalibration()">Save Calibration</button>
+          </div>
+          <div class="calib-canvas-wrap">
+            <canvas id="calib-canvas" width="640" height="360"></canvas>
+          </div>
+          <div id="calib-status" class="calib-status">Click "Capture Snapshot" to grab a frame from the camera.</div>
+        </div>
+
+        <div class="card">
+          <h2>Camera &amp; Ground Points (metres)</h2>
+          <div style="display:flex; gap:12px; align-items:center; margin-bottom:10px;">
+            <canvas id="calib-loupe" width="140" height="140"></canvas>
+            <div style="font-size:0.82rem; color:var(--muted);">
+              <strong>4x Magnifying Loupe</strong><br />
+              Hover over the snapshot to aim at tape crosshairs accurately.
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <label>Camera ID <input id="cal-cam-id" type="text" value="phone_main" /></label>
+            <label>Height (m) <input id="cal-cam-h" type="number" step="0.01" value="1.47" /></label>
+            <label>Camera X (m) <input id="cal-cam-x" type="number" step="0.01" value="1.0" /></label>
+            <label>Camera Y (m) <input id="cal-cam-y" type="number" step="0.01" value="0.0" /></label>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn" onclick="addCalibRow()">+ Add Point</button>
+          </div>
+          <div style="max-height: 290px; overflow-y: auto;">
+            <table>
+              <thead>
+                <tr><th>#</th><th>Label</th><th>X (m)</th><th>Y (m)</th><th>Pixel (u, v)</th></tr>
+              </thead>
+              <tbody id="calib-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
 
   <script>
     const connPill = document.getElementById("conn-pill");
@@ -167,9 +393,32 @@
     const streamLost = document.getElementById("stream-lost");
     const videoImg = document.getElementById("video-frame");
     const tbody = document.getElementById("obj-tbody");
+    const topdownCard = document.getElementById("topdown-card");
+    const topdownCanvas = document.getElementById("topdown-canvas");
+    const topdownCtx = topdownCanvas.getContext("2d");
+    const toggleTopdown = document.getElementById("toggle-topdown");
+    const toggleGrid = document.getElementById("toggle-grid");
 
     let lastDataAt = Date.now();
-    let streamIsOk = false;
+
+    function switchView(name) {
+      document.querySelectorAll(".view-section").forEach((el) => el.classList.remove("active"));
+      document.querySelectorAll(".nav-btn").forEach((el) => el.classList.remove("active"));
+      document.getElementById("view-" + name).classList.add("active");
+      document.getElementById("nav-" + name).classList.add("active");
+    }
+
+    toggleTopdown.addEventListener("change", () => {
+      topdownCard.classList.toggle("visible", toggleTopdown.checked);
+    });
+
+    toggleGrid.addEventListener("change", async () => {
+      await fetch("/api/grid", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ show_grid: toggleGrid.checked }),
+      });
+    });
 
     const socket = io();
 
@@ -186,13 +435,8 @@
 
     socket.on("frame_data", (data) => {
       lastDataAt = Date.now();
-      streamIsOk = Boolean(data.stream_ok);
-
-      if (!streamIsOk) {
-        streamLost.classList.add("visible");
-      } else {
-        streamLost.classList.remove("visible");
-      }
+      const streamIsOk = Boolean(data.stream_ok);
+      streamLost.classList.toggle("visible", !streamIsOk);
 
       if (data.jpeg) {
         videoImg.src = "data:image/jpeg;base64," + data.jpeg;
@@ -235,11 +479,312 @@
       }).join("");
     });
 
+    socket.on("top_down_data", (td) => {
+      if (!toggleTopdown.checked) return;
+      drawTopDownMap(td);
+    });
+
+    function drawTopDownMap(td) {
+      const W = topdownCanvas.width;
+      const H = topdownCanvas.height;
+      topdownCtx.fillStyle = "#0b1120";
+      topdownCtx.fillRect(0, 0, W, H);
+
+      const cam = td.camera_xy || [1.0, 0.0];
+      const wpts = td.world_pts || [];
+      const objs = td.objects || [];
+
+      const xs = [cam[0], ...wpts.map((p) => p[0])];
+      const ys = [cam[1], ...wpts.map((p) => p[1])];
+      objs.forEach((o) => {
+        if (o.world_xy) {
+          xs.push(o.world_xy[0]);
+          ys.push(o.world_xy[1]);
+        }
+      });
+
+      const xMin = Math.min(...xs) - 1.0;
+      const xMax = Math.max(...xs) + 1.0;
+      const yMin = Math.min(...ys) - 0.5;
+      const yMax = Math.max(Math.max(...ys) + 1.0, cam[1] + 5.0);
+      const span = Math.max(xMax - xMin, yMax - yMin, 2.0);
+      const xMid = 0.5 * (xMin + xMax);
+      const yMid = 0.5 * (yMin + yMax);
+
+      const toPx = (wx, wy) => [
+        ((wx - (xMid - 0.5 * span)) / span) * (W - 36) + 18,
+        H - 18 - ((wy - (yMid - 0.5 * span)) / span) * (H - 36),
+      ];
+
+      // Calibrated region box
+      if (wpts.length > 0) {
+        const cxs = wpts.map((p) => p[0]);
+        const cys = wpts.map((p) => p[1]);
+        const [x1, y1] = toPx(Math.min(...cxs), Math.max(...cys));
+        const [x2, y2] = toPx(Math.max(...cxs), Math.min(...cys));
+        topdownCtx.strokeStyle = "#334155";
+        topdownCtx.lineWidth = 1.5;
+        topdownCtx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      }
+
+      // Camera marker
+      const [cx, cy] = toPx(cam[0], cam[1]);
+      topdownCtx.fillStyle = "#38bdf8";
+      topdownCtx.beginPath();
+      topdownCtx.moveTo(cx, cy - 8);
+      topdownCtx.lineTo(cx - 6, cy + 5);
+      topdownCtx.lineTo(cx + 6, cy + 5);
+      topdownCtx.closePath();
+      topdownCtx.fill();
+      topdownCtx.font = "11px sans-serif";
+      topdownCtx.fillText("CAM", cx + 8, cy + 4);
+
+      // Objects
+      objs.forEach((o) => {
+        if (!o.world_xy) return;
+        const [ox, oy] = toPx(o.world_xy[0], o.world_xy[1]);
+        let col = "#22c55e";
+        if (o.proximity === "TOO_CLOSE") col = "#ef4444";
+        else if (!o.in_range || o.proximity === "OUT_OF_RANGE") col = "#eab308";
+
+        topdownCtx.fillStyle = col;
+        topdownCtx.beginPath();
+        topdownCtx.arc(ox, oy, 6, 0, Math.PI * 2);
+        topdownCtx.fill();
+        const dStr = o.distance_m !== null ? `${Number(o.distance_m).toFixed(1)}m` : "";
+        topdownCtx.fillText(`#${o.id} ${dStr}`, ox + 8, oy + 4);
+      });
+    }
+
     setInterval(() => {
       if (Date.now() - lastDataAt > 3000) {
         streamLost.classList.add("visible");
       }
     }, 500);
+
+    // ================= WEB CALIBRATION TOOL =================
+    const calibCanvas = document.getElementById("calib-canvas");
+    const calibCtx = calibCanvas.getContext("2d");
+    const loupeCanvas = document.getElementById("calib-loupe");
+    const loupeCtx = loupeCanvas.getContext("2d");
+    const calibStatus = document.getElementById("calib-status");
+    const calibTbody = document.getElementById("calib-tbody");
+
+    let calibImg = null;
+    let calibWidth = 640;
+    let calibHeight = 360;
+    let calibWorldRows = [];
+    let clickedPixels = [];
+    let computedH = null;
+    let previewGridLines = [];
+
+    async function initCalibrationDefaults() {
+      const res = await fetch("/api/calibration/status");
+      const data = await res.json();
+      document.getElementById("cal-cam-id").value = data.camera_id || "phone_main";
+      document.getElementById("cal-cam-h").value = data.camera_height_m || 1.5;
+      if (Array.isArray(data.camera_xy) && data.camera_xy.length === 2) {
+        document.getElementById("cal-cam-x").value = data.camera_xy[0];
+        document.getElementById("cal-cam-y").value = data.camera_xy[1];
+      }
+      if (Array.isArray(data.default_points) && data.default_points.length > 0) {
+        calibWorldRows = data.default_points;
+      } else {
+        calibWorldRows = [
+          { label: "P00", X: 0.0, Y: 2.0 }, { label: "P01", X: 0.5, Y: 2.0 }, { label: "P02", X: 1.0, Y: 2.0 },
+          { label: "P10", X: 0.0, Y: 2.5 }, { label: "P11", X: 0.5, Y: 2.5 }, { label: "P12", X: 1.0, Y: 2.5 },
+          { label: "P20", X: 0.0, Y: 3.0 }, { label: "P21", X: 0.5, Y: 3.0 }, { label: "P22", X: 1.0, Y: 3.0 },
+        ];
+      }
+      renderCalibTable();
+    }
+
+    function addCalibRow() {
+      calibWorldRows.push({ label: `P${calibWorldRows.length}`, X: 0.0, Y: 2.0 });
+      renderCalibTable();
+    }
+
+    function renderCalibTable() {
+      calibTbody.innerHTML = calibWorldRows.map((r, idx) => {
+        const px = clickedPixels[idx] ? `(${Math.round(clickedPixels[idx][0])}, ${Math.round(clickedPixels[idx][1])})` : "--";
+        return `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><input class="pt-input" style="width:52px" value="${r.label}" onchange="calibWorldRows[${idx}].label=this.value" /></td>
+            <td><input class="pt-input" type="number" step="0.05" value="${r.X}" onchange="calibWorldRows[${idx}].X=parseFloat(this.value)" /></td>
+            <td><input class="pt-input" type="number" step="0.05" value="${r.Y}" onchange="calibWorldRows[${idx}].Y=parseFloat(this.value)" /></td>
+            <td>${px}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    async function captureCalibSnapshot() {
+      const res = await fetch("/api/calibration/snapshot", { method: "POST" });
+      const data = await res.json();
+      if (!data.ok) {
+        calibStatus.textContent = "Error: " + (data.error || "Could not capture snapshot");
+        return;
+      }
+      calibWidth = data.width;
+      calibHeight = data.height;
+      calibCanvas.width = calibWidth;
+      calibCanvas.height = calibHeight;
+      clickedPixels = [];
+      computedH = null;
+      previewGridLines = [];
+
+      calibImg = new Image();
+      calibImg.onload = () => {
+        drawCalibCanvas();
+        renderCalibTable();
+        calibStatus.textContent = `Snapshot captured (${calibWidth}x${calibHeight}). Click point 1: ${calibWorldRows[0]?.label || "P0"}`;
+      };
+      calibImg.src = "data:image/jpeg;base64," + data.jpeg;
+    }
+
+    function drawCalibCanvas() {
+      calibCtx.clearRect(0, 0, calibWidth, calibHeight);
+      if (calibImg) {
+        calibCtx.drawImage(calibImg, 0, 0, calibWidth, calibHeight);
+      }
+      // Draw computed metric grid lines
+      calibCtx.strokeStyle = "#22d3ee";
+      calibCtx.lineWidth = 2;
+      previewGridLines.forEach((line) => {
+        calibCtx.beginPath();
+        line.forEach(([u, v], i) => (i === 0 ? calibCtx.moveTo(u, v) : calibCtx.lineTo(u, v)));
+        calibCtx.stroke();
+      });
+
+      // Draw clicked points
+      clickedPixels.forEach(([u, v], idx) => {
+        calibCtx.fillStyle = "#ef4444";
+        calibCtx.beginPath();
+        calibCtx.arc(u, v, 5, 0, Math.PI * 2);
+        calibCtx.fill();
+        calibCtx.strokeStyle = "#facc15";
+        calibCtx.lineWidth = 2;
+        calibCtx.beginPath();
+        calibCtx.arc(u, v, 9, 0, Math.PI * 2);
+        calibCtx.stroke();
+        const lbl = calibWorldRows[idx] ? calibWorldRows[idx].label : `#${idx + 1}`;
+        calibCtx.fillStyle = "#facc15";
+        calibCtx.font = "bold 16px sans-serif";
+        calibCtx.fillText(`${idx + 1}:${lbl}`, u + 12, v - 6);
+      });
+    }
+
+    calibCanvas.addEventListener("mousemove", (ev) => {
+      if (!calibImg) return;
+      const rect = calibCanvas.getBoundingClientRect();
+      const u = (ev.clientX - rect.left) * (calibWidth / rect.width);
+      const v = (ev.clientY - rect.top) * (calibHeight / rect.height);
+      const half = 18;
+      loupeCtx.imageSmoothingEnabled = false;
+      loupeCtx.clearRect(0, 0, 140, 140);
+      loupeCtx.drawImage(calibCanvas, u - half, v - half, half * 2, half * 2, 0, 0, 140, 140);
+      loupeCtx.strokeStyle = "#ef4444";
+      loupeCtx.lineWidth = 1;
+      loupeCtx.beginPath();
+      loupeCtx.moveTo(70, 55); loupeCtx.lineTo(70, 85);
+      loupeCtx.moveTo(55, 70); loupeCtx.lineTo(85, 70);
+      loupeCtx.stroke();
+    });
+
+    calibCanvas.addEventListener("click", (ev) => {
+      if (!calibImg) return;
+      if (clickedPixels.length >= calibWorldRows.length) return;
+      const rect = calibCanvas.getBoundingClientRect();
+      const u = (ev.clientX - rect.left) * (calibWidth / rect.width);
+      const v = (ev.clientY - rect.top) * (calibHeight / rect.height);
+      clickedPixels.push([u, v]);
+      drawCalibCanvas();
+      renderCalibTable();
+      const nextIdx = clickedPixels.length;
+      if (nextIdx < calibWorldRows.length) {
+        calibStatus.textContent = `Point ${nextIdx}/${calibWorldRows.length} recorded. Next: ${calibWorldRows[nextIdx].label}`;
+      } else {
+        calibStatus.textContent = `All ${calibWorldRows.length} points clicked! Click "Compute H".`;
+      }
+    });
+
+    function undoCalibPoint() {
+      clickedPixels.pop();
+      computedH = null;
+      previewGridLines = [];
+      drawCalibCanvas();
+      renderCalibTable();
+    }
+
+    function resetCalibPoints() {
+      clickedPixels = [];
+      computedH = null;
+      previewGridLines = [];
+      drawCalibCanvas();
+      renderCalibTable();
+    }
+
+    async function computeWebHomography() {
+      if (clickedPixels.length < 4) {
+        calibStatus.textContent = "Need at least 4 clicked points to compute homography.";
+        return;
+      }
+      const wPts = calibWorldRows.slice(0, clickedPixels.length).map((r) => [r.X, r.Y]);
+      const res = await fetch("/api/calibration/compute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pixel_pts: clickedPixels,
+          world_pts: wPts,
+          image_width: calibWidth,
+          image_height: calibHeight,
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        calibStatus.textContent = "Compute failed: " + data.error;
+        return;
+      }
+      computedH = data.H;
+      previewGridLines = data.grid_lines || [];
+      drawCalibCanvas();
+      const looStr = data.mean_loo_error_m !== null ? ` | LOO Mean: ${(data.mean_loo_error_m * 100).toFixed(2)} cm` : "";
+      calibStatus.textContent = `H computed! Mean Err: ${(data.mean_error_m * 100).toFixed(2)} cm | Max: ${(data.max_error_m * 100).toFixed(2)} cm${looStr}. Click "Save Calibration".`;
+    }
+
+    async function saveWebCalibration() {
+      if (!computedH) {
+        calibStatus.textContent = "Compute H first before saving!";
+        return;
+      }
+      const wPts = calibWorldRows.slice(0, clickedPixels.length).map((r) => [r.X, r.Y]);
+      const res = await fetch("/api/calibration/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          camera_id: document.getElementById("cal-cam-id").value.trim(),
+          image_width: calibWidth,
+          image_height: calibHeight,
+          H: computedH,
+          pixel_pts: clickedPixels,
+          world_pts: wPts,
+          camera_xy: [
+            parseFloat(document.getElementById("cal-cam-x").value),
+            parseFloat(document.getElementById("cal-cam-y").value),
+          ],
+          camera_height_m: parseFloat(document.getElementById("cal-cam-h").value),
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        calibStatus.textContent = "Save failed: " + data.error;
+        return;
+      }
+      calibStatus.textContent = `Saved calibration to ${data.path} (active immediately)!`;
+    }
+
+    initCalibrationDefaults();
   </script>
 </body>
 </html>
