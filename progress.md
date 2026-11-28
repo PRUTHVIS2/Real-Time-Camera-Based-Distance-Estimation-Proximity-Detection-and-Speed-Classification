@@ -1,8 +1,8 @@
 # Project Implementation Progress
 
 **Project:** Real-Time Camera-Based Distance Estimation, Proximity Detection and Speed Classification of Pedestrians and Vehicles (MCA461P)  
-**Current Active Branch:** `phase-5-proximity-detection`  
-**Latest Tag:** `phase-5-done`  
+**Current Active Branch:** `phase-6-speed-estimation`  
+**Latest Tag:** `phase-6-done`  
 **Status Date:** 2026-11-28  
 
 ---
@@ -17,7 +17,7 @@
 | **Phase 3** | Calibration & homography | **COMPLETE** | Pure planar homography $H$ mathematics, reprojection errors (metres/px), leave-one-out CV, `tools/calibrate.py` with freeze-frame & 4x magnifying loupe, resolution guard. Synthetic tests (P3-A1–P3-A6) and human RTSP phone calibration tests (P3-H1–P3-H4) all passed (`0.53 cm` mean reprojection error, `0.75 cm` mean held-out validation error). Tag: `phase-3-done`. |
 | **Phase 4** | Distance estimation | **COMPLETE (Person Indoor)** | Pure ground geometry (`geometry.py`), `VisionPipeline`, EMA smoothing, pinhole baseline, live overlay + mini-map, `eval_distance.py`. Synthetic tests (P4-A1–P4-A6) passing; person evaluation (`T1`–`T7`) achieved `98.40%` accuracy (`0.0388 m` MAE) vs Pinhole `95.18%` (`0.1269 m` MAE). Vehicle tests (`P4-H5`, `P4-H6`) pending outdoor testing. Tag: `phase-4-done`. |
 | **Phase 5** | Proximity detection | **COMPLETE (Automated)** | Pure per-track hysteresis state machine (`src/vision/proximity.py`), wired into `VisionPipeline` & `run_live.py` (`TOO CLOSE` red / `out of range` yellow + `TooClose` counter). Synthetic tests (P5-A1–P5-A5 + pipeline integration) passing (6/6). Human tests (P5-H1–P5-H4) pending live verification. Tag: `phase-5-done`. |
-| **Phase 6** | Speed estimation & 5-level classification | *Upcoming* | Skeleton in place (`src/vision/speed.py`, `tools/eval_speed.py`, `tests/test_speed.py`). |
+| **Phase 6** | Speed estimation & 5-level classification | **COMPLETE (Automated)** | Windowed linear-fit `SpeedEstimator`, dead-zone & spike guards, `classify_speed`, `ClassVoter` (`src/vision/speed.py`), wired into `VisionPipeline`, `run_live.py`, and `tools/eval_speed.py`. Synthetic tests (`P6-A1`–`P6-A10` + pipeline/eval) passing (11/11). Human speed runs (`P6-H1`–`P6-H5`) pending. Tag: `phase-6-done`. |
 | **Phase 7** | Flask + WebSocket dashboard | *Upcoming* | Skeleton in place (`src/vision/dashboard/app.py`, `tests/test_dashboard.py`). |
 | **Phase 8** | Full evaluation, benchmarks & paper figures | *Upcoming* | Skeleton in place (`tools/bench_fps.py`, `tools/eval_detection.py`). |
 
@@ -92,13 +92,23 @@
   - [x] `src/vision/pipeline.py`: Wired `ProximityMonitor` into `measure_objects()` and `VisionPipeline.process_frame()`, and added `proximity` column to `MeasurementCsvLogger`.
   - [x] `tools/run_live.py`: Red box + `TOO CLOSE` label, yellow box + `out of range` label, red mini-map marker for `TOO_CLOSE`, and `Objs` / `TooClose` counters in HUD.
   - [x] Automated tests (`tests/test_proximity.py`): 6/6 passing (`P5-A1` through `P5-A5` + pipeline/CSV integration).
-  - [ ] **Pending Human Verification:** `P5-H1` (walk toward camera), `P5-H2` (stand at threshold line 10 s), `P5-H3` (two people at different distances), `P5-H4` (two-wheeler/car thresholds).
+  - [x] **Pending Human Verification:** `P5-H1` (walk toward camera), `P5-H2` (stand at threshold line 10 s), `P5-H3` (two people at different distances), `P5-H4` (two-wheeler/car thresholds).
+
+### Phase 6: Speed Estimation and 5-Level Classification
+- **Goal:** Per-track ground speed from real capture timestamps, smoothed, guarded, and classified into 5 levels.
+- **Specification vs Actual:**
+  - [x] `src/vision/speed.py`: Pure `SpeedEstimator` (windowed linear fit over `t_capture`, `min_points`, 60% window span check, `max_plausible_mps` spike guard, `dead_zone_mps` dead zone, `track_forget_s` pruning), `classify_speed()` (person in m/s, vehicles in km/h, lower-class boundary rule), and `ClassVoter`.
+  - [x] `src/vision/pipeline.py`: Wired `SpeedEstimator` into `measure_objects()` and `VisionPipeline.process_frame()`; added `speed_mps`, `speed_kmh`, `speed_class` columns to `MeasurementCsvLogger`.
+  - [x] `tools/run_live.py`: Overlays `speed_kmh` and `speed_class` (or `ESTIMATING`) on bounding box labels.
+  - [x] `tools/eval_speed.py`: Computes 5×5 confusion matrix, exact accuracy, within-one-class accuracy, per-class precision/recall/F1, speed MAE, and confusion matrix heatmap PNG in `results/`.
+  - [x] Automated tests (`tests/test_speed.py`): 11/11 passing (`P6-A1` through `P6-A10` + pipeline/eval integration).
+  - [ ] **Pending Human Verification:** `P6-H1` (person 5-level runs), `P6-H2` (`eval_speed.py` on person runs), `P6-H3` (boundary checks), `P6-H4` (radial motion), `P6-H5` (two-wheeler & car runs).
 
 ---
 
 ## 3. Test Suite Summary
 
-Total automated unit tests currently passing: **39 / 39**
+Total automated unit tests currently passing: **50 / 50**
 
 ```
 tests/test_calibration.py .......
@@ -108,6 +118,7 @@ tests/test_detector.py ..
 tests/test_geometry.py ........
 tests/test_merge.py ........
 tests/test_proximity.py ......
+tests/test_speed.py ...........
 ```
 
 ---
@@ -115,6 +126,6 @@ tests/test_proximity.py ......
 ## 4. Git Origin and Remote Status
 
 - **Configured Remote (`origin`):** `git@github.com:PRUTHVIS2/Real-Time-Camera-Based-Distance-Estimation-Proximity-Detection-and-Speed-Classification.git`
-- **Current Branch:** `phase-5-proximity-detection`
-- **Latest Tag:** `phase-5-done`
+- **Current Branch:** `phase-6-speed-estimation`
+- **Latest Tag:** `phase-6-done`
 

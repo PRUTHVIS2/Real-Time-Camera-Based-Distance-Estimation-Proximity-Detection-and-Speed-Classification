@@ -24,6 +24,7 @@ from vision.geometry import (
 )
 from vision.merge import RiderMerger
 from vision.proximity import ProximityMonitor
+from vision.speed import SpeedEstimator
 from vision.types import Measurement, TrackedObject
 
 logger = logging.getLogger(__name__)
@@ -37,8 +38,9 @@ def measure_objects(
     frame_size: Tuple[int, int] | None = None,
     now_t: float | None = None,
     proximity_monitor: ProximityMonitor | None = None,
+    speed_estimator: SpeedEstimator | None = None,
 ) -> list[Measurement]:
-    """Compute ground coordinates, distance, range status, proximity, and pinhole baseline.
+    """Compute ground coordinates, distance, range status, proximity, speed, and pinhole baseline.
 
     Pure evaluation helper (no camera/file I/O).
 
@@ -48,11 +50,12 @@ def measure_objects(
         cfg: Application configuration.
         smoother: DistanceSmoother instance for EMA filtering.
         frame_size: Frame (width, height) in pixels used to detect bottom-edge foot truncation.
-        now_t: Current timestamp for pruning stale EMA and proximity tracks.
+        now_t: Current timestamp for pruning stale EMA, proximity, and speed tracks.
         proximity_monitor: Optional ProximityMonitor for per-track proximity state.
+        speed_estimator: Optional SpeedEstimator for per-track velocity and class.
 
     Returns:
-        List of Measurement objects (speed fields left empty until Phase 6).
+        List of Measurement objects.
     """
     H = calib.homography
     camera_xy = (float(calib.camera_xy[0]), float(calib.camera_xy[1]))
@@ -62,6 +65,8 @@ def measure_objects(
         smoother.prune(now_t)
         if proximity_monitor is not None:
             proximity_monitor.prune(now_t)
+        if speed_estimator is not None:
+            speed_estimator.prune(now_t)
 
     measurements: list[Measurement] = []
 
@@ -91,6 +96,11 @@ def measure_objects(
                 if proximity_monitor is not None
                 else "UNKNOWN"
             )
+            spd_mps, spd_kmh, spd_cls = (
+                speed_estimator.update(obj.track_id, obj.cls, None, False, obj.t)
+                if speed_estimator is not None
+                else (None, None, None)
+            )
             measurements.append(
                 Measurement(
                     obj=obj,
@@ -99,9 +109,9 @@ def measure_objects(
                     distance_m=None,
                     in_range=False,
                     proximity=prox,
-                    speed_mps=None,
-                    speed_kmh=None,
-                    speed_class=None,
+                    speed_mps=spd_mps,
+                    speed_kmh=spd_kmh,
+                    speed_class=spd_cls,
                     pinhole_distance_m=pinhole_d,
                 )
             )
@@ -116,6 +126,11 @@ def measure_objects(
                 if proximity_monitor is not None
                 else "UNKNOWN"
             )
+            spd_mps, spd_kmh, spd_cls = (
+                speed_estimator.update(obj.track_id, obj.cls, None, False, obj.t)
+                if speed_estimator is not None
+                else (None, None, None)
+            )
             measurements.append(
                 Measurement(
                     obj=obj,
@@ -124,9 +139,9 @@ def measure_objects(
                     distance_m=None,
                     in_range=False,
                     proximity=prox,
-                    speed_mps=None,
-                    speed_kmh=None,
-                    speed_class=None,
+                    speed_mps=spd_mps,
+                    speed_kmh=spd_kmh,
+                    speed_class=spd_cls,
                     pinhole_distance_m=pinhole_d,
                 )
             )
@@ -147,6 +162,11 @@ def measure_objects(
             if proximity_monitor is not None
             else "UNKNOWN"
         )
+        spd_mps, spd_kmh, spd_cls = (
+            speed_estimator.update(obj.track_id, obj.cls, (wx, wy), in_rng, obj.t)
+            if speed_estimator is not None
+            else (None, None, None)
+        )
 
         measurements.append(
             Measurement(
@@ -156,9 +176,9 @@ def measure_objects(
                 distance_m=smooth_d,
                 in_range=in_rng,
                 proximity=prox,
-                speed_mps=None,
-                speed_kmh=None,
-                speed_class=None,
+                speed_mps=spd_mps,
+                speed_kmh=spd_kmh,
+                speed_class=spd_cls,
                 pinhole_distance_m=pinhole_d,
             )
         )
@@ -192,6 +212,7 @@ class VisionPipeline:
             hysteresis_m=cfg.proximity.hysteresis_m,
             track_forget_s=cfg.speed.track_forget_s,
         )
+        self.speed = SpeedEstimator(cfg.speed)
 
         self._calibration: CalibrationData | None = None
         self._calibration_path: Path | None = None
@@ -247,6 +268,7 @@ class VisionPipeline:
             frame_size=frame_size,
             now_t=t_capture,
             proximity_monitor=self.proximity,
+            speed_estimator=self.speed,
         )
 
 
@@ -262,6 +284,9 @@ class MeasurementCsvLogger:
         "distance",
         "in_range",
         "proximity",
+        "speed_mps",
+        "speed_kmh",
+        "speed_class",
         "truncated",
         "box_h_px",
         "pinhole_distance",
@@ -283,6 +308,9 @@ class MeasurementCsvLogger:
             dist_str = f"{m.distance_m:.4f}" if m.distance_m is not None else ""
             h_px = box_height_px(obj)
             pin_str = f"{m.pinhole_distance_m:.4f}" if m.pinhole_distance_m is not None else ""
+            spd_mps_str = f"{m.speed_mps:.4f}" if m.speed_mps is not None else ""
+            spd_kmh_str = f"{m.speed_kmh:.2f}" if m.speed_kmh is not None else ""
+            spd_cls_str = m.speed_class if m.speed_class is not None else ""
             self._writer.writerow([
                 f"{obj.t:.6f}",
                 obj.track_id,
@@ -292,6 +320,9 @@ class MeasurementCsvLogger:
                 dist_str,
                 m.in_range,
                 m.proximity,
+                spd_mps_str,
+                spd_kmh_str,
+                spd_cls_str,
                 obj.truncated,
                 f"{h_px:.2f}",
                 pin_str,

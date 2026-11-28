@@ -125,6 +125,10 @@ def _draw_measurements(frame: np.ndarray, measurements: Sequence[Measurement]) -
             label_parts.append(f"riders:{obj.rider_count}")
         if m.distance_m is not None:
             label_parts.append(f"d={m.distance_m:.2f}m")
+            if m.speed_kmh is not None and m.speed_class is not None:
+                label_parts.append(f"{m.speed_kmh:.1f}km/h {m.speed_class}")
+            elif m.speed_class == "ESTIMATING":
+                label_parts.append("ESTIMATING")
             if m.proximity == STATE_TOO_CLOSE:
                 label_parts.append("TOO CLOSE")
             elif m.proximity == STATE_OUT_OF_RANGE or not m.in_range:
