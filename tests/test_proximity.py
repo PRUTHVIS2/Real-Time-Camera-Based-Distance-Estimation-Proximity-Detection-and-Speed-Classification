@@ -56,7 +56,7 @@ def test_p5_a2_jitter_no_flicker():
 
 
 def test_p5_a3_per_class_thresholds():
-    """P5-A3: Different thresholds per class (person 3m, two_wheeler 5m, car 8m)."""
+    """P5-A3: Different thresholds per class (person 3m, two_wheeler 3m, car 8m)."""
     cfg = AppConfig()
     mon = ProximityMonitor(
         threshold_m=cfg.proximity.threshold_m,
@@ -65,8 +65,8 @@ def test_p5_a3_per_class_thresholds():
     )
     assert mon.update(track_id=1, cls="person", distance_m=4.0, in_range=True, t=0.1) == STATE_SAFE
     assert mon.update(track_id=2, cls="car", distance_m=4.0, in_range=True, t=0.1) == STATE_TOO_CLOSE
-    assert mon.update(track_id=3, cls="two_wheeler", distance_m=4.5, in_range=True, t=0.1) == STATE_TOO_CLOSE
-    assert mon.update(track_id=4, cls="two_wheeler", distance_m=5.5, in_range=True, t=0.1) == STATE_SAFE
+    assert mon.update(track_id=3, cls="two_wheeler", distance_m=2.5, in_range=True, t=0.1) == STATE_TOO_CLOSE
+    assert mon.update(track_id=4, cls="two_wheeler", distance_m=3.5, in_range=True, t=0.1) == STATE_SAFE
 
 
 def test_p5_a4_out_of_range_and_unknown():

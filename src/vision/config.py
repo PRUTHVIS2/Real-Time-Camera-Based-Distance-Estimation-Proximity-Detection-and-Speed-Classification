@@ -65,7 +65,7 @@ class PinholeBaselineConfig:
 class ProximityConfig:
     """Proximity alerting thresholds and hysteresis."""
     threshold_m: dict[str, float] = field(
-        default_factory=lambda: {"person": 3.0, "two_wheeler": 5.0, "car": 8.0}
+        default_factory=lambda: {"person": 3.0, "two_wheeler": 3.0, "car": 8.0}
     )
     hysteresis_m: float = 0.3
 

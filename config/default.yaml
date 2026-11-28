@@ -31,7 +31,7 @@ pinhole_baseline:              # ASSUMED real heights, used only for the compari
   car_height_m: 1.5
 
 proximity:
-  threshold_m: {person: 3.0, two_wheeler: 5.0, car: 8.0}   # placeholders, confirm with guide
+  threshold_m: {person: 3.0, two_wheeler: 3.0, car: 8.0}   # placeholders, confirm with guide
   hysteresis_m: 0.3            # enter at d <= T, leave at d > T + hysteresis
 
 speed:
