@@ -595,18 +595,18 @@ def create_dashboard_app(
         except Exception as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
 
-        # Project 1m metric grid lines inside image bounds for visual preview
-        xs = [float(p[0]) for p in world_pts]
-        ys = [float(p[1]) for p in world_pts]
-        x_min, x_max = min(xs) - 0.5, max(xs) + 0.5
-        y_min, y_max = max(0.2, min(ys) - 0.5), max(ys) + 1.0
+        # Project metric grid lines matching the calibrated world_pts coordinates
+        x_lines = sorted({float(p[0]) for p in world_pts})
+        y_lines = sorted({float(p[1]) for p in world_pts})
+        x_lo, x_hi = min(x_lines), max(x_lines)
+        y_lo, y_hi = min(y_lines), max(y_lines)
         grid_lines: list[list[list[float]]] = []
 
-        for x in np.arange(np.floor(x_min), np.ceil(x_max) + 0.1, 1.0):
+        for x in x_lines:
             line = []
-            for y in np.linspace(y_min, y_max, 25):
+            for y in np.linspace(y_lo, y_hi, 25):
                 try:
-                    u, v = world_to_pixel(H, (float(x), float(y)))
+                    u, v = world_to_pixel(H, (x, float(y)))
                     if 0 <= u < width and 0 <= v < height:
                         line.append([round(u, 1), round(v, 1)])
                 except ValueError:
@@ -614,11 +614,11 @@ def create_dashboard_app(
             if len(line) >= 2:
                 grid_lines.append(line)
 
-        for y in np.arange(np.floor(y_min), np.ceil(y_max) + 0.1, 1.0):
+        for y in y_lines:
             line = []
-            for x in np.linspace(x_min, x_max, 25):
+            for x in np.linspace(x_lo, x_hi, 25):
                 try:
-                    u, v = world_to_pixel(H, (float(x), float(y)))
+                    u, v = world_to_pixel(H, (float(x), y))
                     if 0 <= u < width and 0 <= v < height:
                         line.append([round(u, 1), round(v, 1)])
                 except ValueError:
