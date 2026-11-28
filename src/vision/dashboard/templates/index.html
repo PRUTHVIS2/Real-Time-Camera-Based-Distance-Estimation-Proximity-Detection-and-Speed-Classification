@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Minor Project - Live Vision Dashboard</title>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --green: #22c55e;
+      --red: #ef4444;
+      --yellow: #eab308;
+      --gray: #64748b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    h1 { font-size: 1.25rem; margin: 0; }
+    .status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      font-size: 0.9rem;
+    }
+    .pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+    }
+    .pill.ok { border-color: var(--green); color: var(--green); }
+    .pill.bad { border-color: var(--red); color: var(--red); }
+    .alert-banner {
+      display: none;
+      background: #991b1b;
+      border: 2px solid var(--red);
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-weight: 700;
+      margin-bottom: 14px;
+      text-align: center;
+    }
+    .alert-banner.visible { display: block; }
+    .stream-lost {
+      display: none;
+      background: #78350f;
+      border: 2px solid var(--yellow);
+      color: #fef3c7;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-weight: 600;
+      margin-bottom: 14px;
+      text-align: center;
+    }
+    .stream-lost.visible { display: block; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .video-wrap img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 6px;
+      background: #020617;
+      min-height: 240px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: #020617;
+    }
+    .badge.SAFE { background: var(--green); }
+    .badge.TOO_CLOSE { background: var(--red); color: #fff; }
+    .badge.OUT_OF_RANGE { background: var(--yellow); }
+    .badge.UNKNOWN { background: var(--gray); color: #fff; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Real-Time Distance, Proximity &amp; Speed Dashboard</h1>
+    <div class="status-bar">
+      <span id="conn-pill" class="pill bad">Disconnected</span>
+      <span class="pill">FPS: <strong id="fps-val">0.0</strong></span>
+      <span class="pill">Objects: <strong id="objs-val">0</strong></span>
+      <span class="pill">Too Close: <strong id="close-val">0</strong></span>
+    </div>
+  </header>
+
+  <div id="alert-banner" class="alert-banner"></div>
+  <div id="stream-lost" class="stream-lost">Stream lost — waiting for camera frames...</div>
+
+  <div class="grid">
+    <div class="card video-wrap">
+      <img id="video-frame" alt="Live camera feed" />
+    </div>
+    <div class="card">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Class</th>
+            <th>Distance</th>
+            <th>Proximity</th>
+            <th>Speed</th>
+            <th>Class</th>
+          </tr>
+        </thead>
+        <tbody id="obj-tbody">
+          <tr><td colspan="6" style="color: var(--muted);">Waiting for objects...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const connPill = document.getElementById("conn-pill");
+    const fpsVal = document.getElementById("fps-val");
+    const objsVal = document.getElementById("objs-val");
+    const closeVal = document.getElementById("close-val");
+    const alertBanner = document.getElementById("alert-banner");
+    const streamLost = document.getElementById("stream-lost");
+    const videoImg = document.getElementById("video-frame");
+    const tbody = document.getElementById("obj-tbody");
+
+    let lastDataAt = Date.now();
+    let streamIsOk = false;
+
+    const socket = io();
+
+    socket.on("connect", () => {
+      connPill.textContent = "Connected";
+      connPill.className = "pill ok";
+    });
+
+    socket.on("disconnect", () => {
+      connPill.textContent = "Disconnected";
+      connPill.className = "pill bad";
+      streamLost.classList.add("visible");
+    });
+
+    socket.on("frame_data", (data) => {
+      lastDataAt = Date.now();
+      streamIsOk = Boolean(data.stream_ok);
+
+      if (!streamIsOk) {
+        streamLost.classList.add("visible");
+      } else {
+        streamLost.classList.remove("visible");
+      }
+
+      if (data.jpeg) {
+        videoImg.src = "data:image/jpeg;base64," + data.jpeg;
+      }
+
+      fpsVal.textContent = Number(data.fps || 0).toFixed(1);
+      const objects = Array.isArray(data.objects) ? data.objects : [];
+      objsVal.textContent = String(objects.length);
+
+      const tooCloseCount = objects.filter((o) => o.proximity === "TOO_CLOSE").length;
+      closeVal.textContent = String(tooCloseCount);
+
+      if (tooCloseCount > 0) {
+        alertBanner.textContent = `ALERT: ${tooCloseCount} object(s) TOO CLOSE!`;
+        alertBanner.classList.add("visible");
+      } else {
+        alertBanner.classList.remove("visible");
+      }
+
+      if (objects.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color: var(--muted);">No objects in view</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = objects.map((o) => {
+        const dist = o.distance_m !== null && o.distance_m !== undefined ? `${Number(o.distance_m).toFixed(2)} m` : "--";
+        const spd = o.speed_kmh !== null && o.speed_kmh !== undefined ? `${Number(o.speed_kmh).toFixed(1)} km/h` : "--";
+        const scls = o.speed_class || "--";
+        const prox = o.proximity || "UNKNOWN";
+        return `
+          <tr>
+            <td>#${o.id}</td>
+            <td>${o.cls}</td>
+            <td>${dist}</td>
+            <td><span class="badge ${prox}">${prox}</span></td>
+            <td>${spd}</td>
+            <td>${scls}</td>
+          </tr>
+        `;
+      }).join("");
+    });
+
+    setInterval(() => {
+      if (Date.now() - lastDataAt > 3000) {
+        streamLost.classList.add("visible");
+      }
+    }, 500);
+  </script>
+</body>
+</html>
