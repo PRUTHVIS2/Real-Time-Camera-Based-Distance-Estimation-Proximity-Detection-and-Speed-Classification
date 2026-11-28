@@ -5,6 +5,8 @@
 **Latest Tag:** `phase-7-done`  
 **Status Date:** 2026-11-28  
 
+> **Note:** **Phase 6** and **Phase 7** automated unit tests pass, but their **human/live verification tests (`P6-H1`–`P6-H5` and `P7-H1`–`P7-H7`) have not been tested yet.**
+
 ---
 
 ## 1. Executive Summary
@@ -17,8 +19,8 @@
 | **Phase 3** | Calibration & homography | **COMPLETE** | Pure planar homography $H$ mathematics, reprojection errors (metres/px), leave-one-out CV, `tools/calibrate.py` with freeze-frame & 4x magnifying loupe, resolution guard. Synthetic tests (P3-A1–P3-A6) and human RTSP phone calibration tests (P3-H1–P3-H4) all passed (`0.53 cm` mean reprojection error, `0.75 cm` mean held-out validation error). Tag: `phase-3-done`. |
 | **Phase 4** | Distance estimation | **COMPLETE (Person Indoor)** | Pure ground geometry (`geometry.py`), `VisionPipeline`, EMA smoothing, pinhole baseline, live overlay + mini-map, `eval_distance.py`. Synthetic tests (P4-A1–P4-A6) passing; person evaluation (`T1`–`T7`) achieved `98.40%` accuracy (`0.0388 m` MAE) vs Pinhole `95.18%` (`0.1269 m` MAE). Vehicle tests (`P4-H5`, `P4-H6`) pending outdoor testing. Tag: `phase-4-done`. |
 | **Phase 5** | Proximity detection | **COMPLETE (Automated)** | Pure per-track hysteresis state machine (`src/vision/proximity.py`), wired into `VisionPipeline` & `run_live.py` (`TOO CLOSE` red / `out of range` yellow + `TooClose` counter). Synthetic tests (P5-A1–P5-A5 + pipeline integration) passing (6/6). Human tests (P5-H1–P5-H4) pending live verification. Tag: `phase-5-done`. |
-| **Phase 6** | Speed estimation & 5-level classification | **COMPLETE (Automated)** | Windowed linear-fit `SpeedEstimator`, dead-zone & spike guards, `classify_speed`, `ClassVoter` (`src/vision/speed.py`), wired into `VisionPipeline`, `run_live.py`, and `tools/eval_speed.py`. Synthetic tests (`P6-A1`–`P6-A10` + pipeline/eval) passing (11/11). Human speed runs (`P6-H1`–`P6-H5`) pending. Tag: `phase-6-done`. |
-| **Phase 7** | Flask + WebSocket dashboard | **COMPLETE (Automated)** | Flask + Flask-SocketIO (threading mode) with `LatestFrameSlot` single-slot buffer, `DashboardRunner`, `FakePipeline`, rate-limited `frame_data` emission, `/health` & `/` routes, plain HTML/JS UI, and `tools/run_dashboard.py`. Automated tests (`P7-A1`–`P7-A6`) passing (6/6). Human tests (`P7-H1`–`P7-H7`) pending. Tag: `phase-7-done`. |
+| **Phase 6** | Speed estimation & 5-level classification | **COMPLETE (Automated — Not Human Tested)** | Windowed linear-fit `SpeedEstimator`, dead-zone & spike guards, `classify_speed`, `ClassVoter` (`src/vision/speed.py`), wired into `VisionPipeline`, `run_live.py`, and `tools/eval_speed.py`. Synthetic tests (`P6-A1`–`P6-A10` + pipeline/eval) passing (11/11). **Human tests (`P6-H1`–`P6-H5`) not tested yet.** Tag: `phase-6-not-human-tested`. |
+| **Phase 7** | Flask + WebSocket dashboard | **COMPLETE (Automated — Not Human Tested)** | Flask + Flask-SocketIO (threading mode) with `LatestFrameSlot` single-slot buffer, `DashboardRunner`, `FakePipeline`, rate-limited `frame_data` + `top_down_data` emission, sidebar with Top-Down View & Ground Grid toggles, Web Calibration Tool (`/api/calibration/*`), `/health` & `/` routes, plain HTML/JS UI, and `tools/run_dashboard.py`. Automated tests (`P7-A1`–`P7-A6` + sidebar/calibration APIs) passing (7/7). **Human tests (`P7-H1`–`P7-H7`) not tested yet.** Tag: `phase-7-done`. |
 | **Phase 8** | Full evaluation, benchmarks & paper figures | *Upcoming* | Skeleton in place (`tools/bench_fps.py`, `tools/eval_detection.py`). |
 
 ---
@@ -107,23 +109,23 @@
 ### Phase 7: Flask + WebSocket Dashboard
 - **Goal:** Browser dashboard showing live annotated video, distance, proximity alerts, and speed class per object.
 - **Specification vs Actual:**
-  - [x] `src/vision/dashboard/app.py`: Flask + `Flask-SocketIO(async_mode="threading")`, `LatestFrameSlot` thread-safe single-slot buffer, `DashboardRunner` background pipeline + rate-limited (`max_send_fps`) JPEG/JSON emitter, `FakePipeline`, `/` and `/health` routes.
-  - [x] `src/vision/dashboard/templates/index.html`: Plain HTML/JS dashboard with live JPEG feed, object table, proximity color badges, red `TOO_CLOSE` alert banner, FPS/connection status, and 3 s `stream_lost` detection.
+  - [x] `src/vision/dashboard/app.py`: Flask + `Flask-SocketIO(async_mode="threading")`, `LatestFrameSlot` thread-safe single-slot buffer, `DashboardRunner` background pipeline + rate-limited (`max_send_fps`) JPEG/JSON emitter, `FakePipeline`, `/` and `/health` routes, plus `top_down_data`, `/api/grid`, and `/api/calibration/*` endpoints.
+  - [x] `src/vision/dashboard/templates/index.html`: Plain HTML/JS dashboard with sidebar navigation, Top-Down View `<canvas>` toggle, Ground Grid toggle, Web Calibration Tool (snapshot + 4x loupe + homography compute/save), live JPEG feed, object table, proximity color badges, red `TOO_CLOSE` alert banner, FPS/connection status, and 3 s `stream_lost` detection.
   - [x] `tools/run_dashboard.py`: CLI launcher supporting `--source`, `--calibration`, `--show-grid`, `--fake`, `--host`, `--port`.
-  - [x] Automated tests (`tests/test_dashboard.py`): 6/6 passing (`P7-A1` through `P7-A6`).
-  - [ ] **Pending Human Verification:** `P7-H1` (laptop browser), `P7-H2` (phone browser on LAN), `P7-H3` (numbers match OpenCV overlay), `P7-H4` (glass-to-glass stopwatch latency), `P7-H5` (tab close/reopen), `P7-H6` (stream lost + recovery), `P7-H7` (10-min stability).
+  - [x] Automated tests (`tests/test_dashboard.py`): 7/7 passing (`P7-A1` through `P7-A6` + sidebar/top-down/web-calibration API test).
+  - [ ] **Not Yet Human Tested (`P7-H1`–`P7-H7`):** `P7-H1` (laptop browser), `P7-H2` (phone browser on LAN), `P7-H3` (numbers match OpenCV overlay), `P7-H4` (glass-to-glass stopwatch latency), `P7-H5` (tab close/reopen), `P7-H6` (stream lost + recovery), `P7-H7` (10-min stability).
 
 ---
 
 ## 3. Test Suite Summary
 
-Total automated unit tests currently passing: **56 / 56**
+Total automated unit tests currently passing: **57 / 57**
 
 ```
 tests/test_calibration.py .......
 tests/test_capture.py ...
 tests/test_config.py .....
-tests/test_dashboard.py ......
+tests/test_dashboard.py .......
 tests/test_detector.py ..
 tests/test_geometry.py ........
 tests/test_merge.py ........
