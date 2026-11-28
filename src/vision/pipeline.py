@@ -23,6 +23,7 @@ from vision.geometry import (
     pinhole_distance,
 )
 from vision.merge import RiderMerger
+from vision.proximity import ProximityMonitor
 from vision.types import Measurement, TrackedObject
 
 logger = logging.getLogger(__name__)
@@ -35,8 +36,9 @@ def measure_objects(
     smoother: DistanceSmoother,
     frame_size: Tuple[int, int] | None = None,
     now_t: float | None = None,
+    proximity_monitor: ProximityMonitor | None = None,
 ) -> list[Measurement]:
-    """Compute ground coordinates, distance, range status, and pinhole baseline for tracked objects.
+    """Compute ground coordinates, distance, range status, proximity, and pinhole baseline.
 
     Pure evaluation helper (no camera/file I/O).
 
@@ -46,10 +48,11 @@ def measure_objects(
         cfg: Application configuration.
         smoother: DistanceSmoother instance for EMA filtering.
         frame_size: Frame (width, height) in pixels used to detect bottom-edge foot truncation.
-        now_t: Current timestamp for pruning stale EMA tracks.
+        now_t: Current timestamp for pruning stale EMA and proximity tracks.
+        proximity_monitor: Optional ProximityMonitor for per-track proximity state.
 
     Returns:
-        List of Measurement objects (proximity and speed fields left as empty/UNKNOWN in Phase 4).
+        List of Measurement objects (speed fields left empty until Phase 6).
     """
     H = calib.homography
     camera_xy = (float(calib.camera_xy[0]), float(calib.camera_xy[1]))
@@ -57,6 +60,8 @@ def measure_objects(
 
     if now_t is not None:
         smoother.prune(now_t)
+        if proximity_monitor is not None:
+            proximity_monitor.prune(now_t)
 
     measurements: list[Measurement] = []
 
@@ -81,6 +86,11 @@ def measure_objects(
                 pinhole_d = pinhole_distance(h_px, real_h, calib.focal_px)
 
         if foot_cut:
+            prox = (
+                proximity_monitor.update(obj.track_id, obj.cls, None, False, obj.t)
+                if proximity_monitor is not None
+                else "UNKNOWN"
+            )
             measurements.append(
                 Measurement(
                     obj=obj,
@@ -88,7 +98,7 @@ def measure_objects(
                     world_xy=None,
                     distance_m=None,
                     in_range=False,
-                    proximity="UNKNOWN",
+                    proximity=prox,
                     speed_mps=None,
                     speed_kmh=None,
                     speed_class=None,
@@ -101,6 +111,11 @@ def measure_objects(
             wx, wy, raw_d = distance_from_camera(H, fp, camera_xy)
         except ValueError as exc:
             logger.debug(f"Homography projection failed for track {obj.track_id}: {exc}")
+            prox = (
+                proximity_monitor.update(obj.track_id, obj.cls, None, False, obj.t)
+                if proximity_monitor is not None
+                else "UNKNOWN"
+            )
             measurements.append(
                 Measurement(
                     obj=obj,
@@ -108,7 +123,7 @@ def measure_objects(
                     world_xy=None,
                     distance_m=None,
                     in_range=False,
-                    proximity="UNKNOWN",
+                    proximity=prox,
                     speed_mps=None,
                     speed_kmh=None,
                     speed_class=None,
@@ -127,6 +142,11 @@ def measure_objects(
         )
 
         smooth_d = smoother.update(obj.track_id, raw_d, obj.t)
+        prox = (
+            proximity_monitor.update(obj.track_id, obj.cls, smooth_d, in_rng, obj.t)
+            if proximity_monitor is not None
+            else "UNKNOWN"
+        )
 
         measurements.append(
             Measurement(
@@ -135,7 +155,7 @@ def measure_objects(
                 world_xy=(wx, wy),
                 distance_m=smooth_d,
                 in_range=in_rng,
-                proximity="UNKNOWN",
+                proximity=prox,
                 speed_mps=None,
                 speed_kmh=None,
                 speed_class=None,
@@ -165,6 +185,11 @@ class VisionPipeline:
         )
         self.smoother = DistanceSmoother(
             alpha=cfg.geometry.distance_ema_alpha,
+            track_forget_s=cfg.speed.track_forget_s,
+        )
+        self.proximity = ProximityMonitor(
+            threshold_m=cfg.proximity.threshold_m,
+            hysteresis_m=cfg.proximity.hysteresis_m,
             track_forget_s=cfg.speed.track_forget_s,
         )
 
@@ -221,6 +246,7 @@ class VisionPipeline:
             smoother=self.smoother,
             frame_size=frame_size,
             now_t=t_capture,
+            proximity_monitor=self.proximity,
         )
 
 
@@ -235,6 +261,7 @@ class MeasurementCsvLogger:
         "Y",
         "distance",
         "in_range",
+        "proximity",
         "truncated",
         "box_h_px",
         "pinhole_distance",
@@ -264,6 +291,7 @@ class MeasurementCsvLogger:
                 wy,
                 dist_str,
                 m.in_range,
+                m.proximity,
                 obj.truncated,
                 f"{h_px:.2f}",
                 pin_str,

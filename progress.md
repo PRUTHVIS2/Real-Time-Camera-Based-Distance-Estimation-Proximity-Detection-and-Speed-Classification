@@ -1,9 +1,9 @@
 # Project Implementation Progress
 
 **Project:** Real-Time Camera-Based Distance Estimation, Proximity Detection and Speed Classification of Pedestrians and Vehicles (MCA461P)  
-**Current Active Branch:** `phase-4-distance-estimation`  
-**Latest Tag:** `phase-4-done`  
-**Status Date:** 2026-11-11  
+**Current Active Branch:** `phase-5-proximity-detection`  
+**Latest Tag:** `phase-5-done`  
+**Status Date:** 2026-11-28  
 
 ---
 
@@ -16,7 +16,7 @@
 | **Phase 2** | Tracking & rider+bike merge | **COMPLETE** | ByteTrack tracking, pure geometric containment rider merger, pillion support, time-based flicker memory suppression, edge truncation tags. Tag: `phase-2-done`. |
 | **Phase 3** | Calibration & homography | **COMPLETE** | Pure planar homography $H$ mathematics, reprojection errors (metres/px), leave-one-out CV, `tools/calibrate.py` with freeze-frame & 4x magnifying loupe, resolution guard. Synthetic tests (P3-A1–P3-A6) and human RTSP phone calibration tests (P3-H1–P3-H4) all passed (`0.53 cm` mean reprojection error, `0.75 cm` mean held-out validation error). Tag: `phase-3-done`. |
 | **Phase 4** | Distance estimation | **COMPLETE (Person Indoor)** | Pure ground geometry (`geometry.py`), `VisionPipeline`, EMA smoothing, pinhole baseline, live overlay + mini-map, `eval_distance.py`. Synthetic tests (P4-A1–P4-A6) passing; person evaluation (`T1`–`T7`) achieved `98.40%` accuracy (`0.0388 m` MAE) vs Pinhole `95.18%` (`0.1269 m` MAE). Vehicle tests (`P4-H5`, `P4-H6`) pending outdoor testing. Tag: `phase-4-done`. |
-| **Phase 5** | Proximity detection | *Upcoming* | Skeleton in place (`src/vision/proximity.py`, `tests/test_proximity.py`). |
+| **Phase 5** | Proximity detection | **COMPLETE (Automated)** | Pure per-track hysteresis state machine (`src/vision/proximity.py`), wired into `VisionPipeline` & `run_live.py` (`TOO CLOSE` red / `out of range` yellow + `TooClose` counter). Synthetic tests (P5-A1–P5-A5 + pipeline integration) passing (6/6). Human tests (P5-H1–P5-H4) pending live verification. Tag: `phase-5-done`. |
 | **Phase 6** | Speed estimation & 5-level classification | *Upcoming* | Skeleton in place (`src/vision/speed.py`, `tools/eval_speed.py`, `tests/test_speed.py`). |
 | **Phase 7** | Flask + WebSocket dashboard | *Upcoming* | Skeleton in place (`src/vision/dashboard/app.py`, `tests/test_dashboard.py`). |
 | **Phase 8** | Full evaluation, benchmarks & paper figures | *Upcoming* | Skeleton in place (`tools/bench_fps.py`, `tools/eval_detection.py`). |
@@ -85,11 +85,20 @@
     - `P4-H3` & `P4-H4`: Smooth live distance updates verified; bottom-edge truncation (`truncation_margin_px: 20`) hides distance cleanly on `1080p`.
   - [ ] **Pending Outdoor Human Verification:** `P4-H5` (two-wheeler) and `P4-H6` (car).
 
+### Phase 5: Proximity Detection
+- **Goal:** Flag objects within per-class threshold distance of the camera without flicker.
+- **Specification vs Actual:**
+  - [x] `src/vision/proximity.py`: Pure `ProximityMonitor` state machine (`SAFE`, `TOO_CLOSE`, `OUT_OF_RANGE`, `UNKNOWN`) with per-class `threshold_m`, `hysteresis_m`, and `track_forget_s` expiration, plus `count_proximity()`.
+  - [x] `src/vision/pipeline.py`: Wired `ProximityMonitor` into `measure_objects()` and `VisionPipeline.process_frame()`, and added `proximity` column to `MeasurementCsvLogger`.
+  - [x] `tools/run_live.py`: Red box + `TOO CLOSE` label, yellow box + `out of range` label, red mini-map marker for `TOO_CLOSE`, and `Objs` / `TooClose` counters in HUD.
+  - [x] Automated tests (`tests/test_proximity.py`): 6/6 passing (`P5-A1` through `P5-A5` + pipeline/CSV integration).
+  - [ ] **Pending Human Verification:** `P5-H1` (walk toward camera), `P5-H2` (stand at threshold line 10 s), `P5-H3` (two people at different distances), `P5-H4` (two-wheeler/car thresholds).
+
 ---
 
 ## 3. Test Suite Summary
 
-Total automated unit tests currently passing: **33 / 33**
+Total automated unit tests currently passing: **39 / 39**
 
 ```
 tests/test_calibration.py .......
@@ -98,6 +107,7 @@ tests/test_config.py .....
 tests/test_detector.py ..
 tests/test_geometry.py ........
 tests/test_merge.py ........
+tests/test_proximity.py ......
 ```
 
 ---
@@ -105,6 +115,6 @@ tests/test_merge.py ........
 ## 4. Git Origin and Remote Status
 
 - **Configured Remote (`origin`):** `git@github.com:PRUTHVIS2/Real-Time-Camera-Based-Distance-Estimation-Proximity-Detection-and-Speed-Classification.git`
-- **Current Branch:** `phase-4-distance-estimation`
-- **Latest Tag:** `phase-4-done`
+- **Current Branch:** `phase-5-proximity-detection`
+- **Latest Tag:** `phase-5-done`
 

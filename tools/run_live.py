@@ -19,12 +19,13 @@ from typing import Sequence
 import cv2
 import numpy as np
 
-from vision.calibration import CalibrationData
+from vision.calibration import CalibrationData, world_to_pixel
 from vision.capture import create_source
 from vision.config import load_config
 from vision.detector import YoloDetector
 from vision.merge import RiderMerger
 from vision.pipeline import MeasurementCsvLogger, VisionPipeline
+from vision.proximity import STATE_OUT_OF_RANGE, STATE_TOO_CLOSE, count_proximity
 from vision.types import Measurement, TrackedObject
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -70,6 +71,11 @@ def parse_args() -> argparse.Namespace:
         help="Disable top-down bird's-eye mini-map overlay.",
     )
     parser.add_argument(
+        "--show-grid",
+        action="store_true",
+        help="Overlay the calibrated ground metric grid lines directly on the camera view (press 'g' to toggle).",
+    )
+    parser.add_argument(
         "--log-csv",
         type=str,
         default=None,
@@ -94,13 +100,17 @@ def parse_args() -> argparse.Namespace:
 
 
 def _draw_measurements(frame: np.ndarray, measurements: Sequence[Measurement]) -> None:
-    """Draw bounding boxes, foot points, track IDs, and ground distances onto frame."""
+    """Draw bounding boxes, foot points, track IDs, distance, and proximity onto frame."""
     for m in measurements:
         obj = m.obj
         x1, y1, x2, y2 = (int(v) for v in obj.box_xyxy)
         color = CLASS_COLORS.get(obj.cls, DEFAULT_COLOR)
-        if m.distance_m is not None and not m.in_range:
-            color = (0, 200, 200)  # Muted yellow for out-of-range detections
+        text_color = (0, 0, 0)
+        if m.proximity == STATE_TOO_CLOSE:
+            color = (0, 0, 255)  # Red for TOO_CLOSE
+            text_color = (255, 255, 255)
+        elif m.proximity == STATE_OUT_OF_RANGE or (m.distance_m is not None and not m.in_range):
+            color = (0, 200, 200)  # Yellow for out-of-range detections
 
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
 
@@ -115,8 +125,10 @@ def _draw_measurements(frame: np.ndarray, measurements: Sequence[Measurement]) -
             label_parts.append(f"riders:{obj.rider_count}")
         if m.distance_m is not None:
             label_parts.append(f"d={m.distance_m:.2f}m")
-            if not m.in_range:
-                label_parts.append("[OOR]")
+            if m.proximity == STATE_TOO_CLOSE:
+                label_parts.append("TOO CLOSE")
+            elif m.proximity == STATE_OUT_OF_RANGE or not m.in_range:
+                label_parts.append("out of range")
         else:
             label_parts.append("[EDGE]")
         label = " ".join(label_parts)
@@ -129,10 +141,51 @@ def _draw_measurements(frame: np.ndarray, measurements: Sequence[Measurement]) -
             (x1 + 2, max(txt_h + 2, y1 - 3)),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.55,
-            (0, 0, 0),
+            text_color,
             1,
             cv2.LINE_AA,
         )
+
+
+def _draw_ground_grid(frame: np.ndarray, calib: CalibrationData) -> None:
+    """Draw metric grid lines and calibration points onto frame using homography H."""
+    h, w = frame.shape[:2]
+    H = calib.homography
+    x_lines = sorted({pt[0] for pt in calib.world_pts})
+    y_lines = sorted({pt[1] for pt in calib.world_pts})
+
+    for x in x_lines:
+        pts = []
+        for y in np.linspace(min(y_lines), max(y_lines), 30):
+            try:
+                u, v = world_to_pixel(H, (x, y))
+                if 0 <= u < w and 0 <= v < h:
+                    pts.append((int(round(u)), int(round(v))))
+            except ValueError:
+                pass
+        for a, b in zip(pts, pts[1:]):
+            cv2.line(frame, a, b, (0, 220, 220), 2, cv2.LINE_AA)
+
+    for y in y_lines:
+        pts = []
+        for x in np.linspace(min(x_lines), max(x_lines), 30):
+            try:
+                u, v = world_to_pixel(H, (x, y))
+                if 0 <= u < w and 0 <= v < h:
+                    pts.append((int(round(u)), int(round(v))))
+            except ValueError:
+                pass
+        for a, b in zip(pts, pts[1:]):
+            cv2.line(frame, a, b, (0, 220, 220), 2, cv2.LINE_AA)
+
+    for wx, wy in calib.world_pts:
+        try:
+            u, v = world_to_pixel(H, (wx, wy))
+            if 0 <= u < w and 0 <= v < h:
+                cv2.circle(frame, (int(round(u)), int(round(v))), 6, (0, 0, 255), -1)
+                cv2.circle(frame, (int(round(u)), int(round(v))), 8, (255, 255, 255), 1)
+        except ValueError:
+            pass
 
 
 def _draw_minimap(
@@ -188,7 +241,12 @@ def _draw_minimap(
         if m.world_xy is None or m.distance_m is None:
             continue
         pt = to_px(m.world_xy[0], m.world_xy[1])
-        color = CLASS_COLORS.get(m.obj.cls, DEFAULT_COLOR) if m.in_range else (120, 120, 120)
+        if m.proximity == STATE_TOO_CLOSE:
+            color = (0, 0, 255)
+        elif m.in_range:
+            color = CLASS_COLORS.get(m.obj.cls, DEFAULT_COLOR)
+        else:
+            color = (120, 120, 120)
         cv2.circle(panel, pt, 4, color, -1)
         cv2.putText(
             panel,
@@ -265,6 +323,7 @@ def main() -> int:
     fps_history = collections.deque(maxlen=30)
     last_loop_t = time.perf_counter()
     frame_count = 0
+    show_grid = args.show_grid
     video_writer: cv2.VideoWriter | None = None
 
     logger.info("Starting live processing loop. Press 'q' to quit.")
@@ -339,12 +398,20 @@ def main() -> int:
 
             should_draw = (not args.no_display) or (video_writer is not None)
             if should_draw:
+                if calib is not None and show_grid:
+                    _draw_ground_grid(frame, calib)
+
                 _draw_measurements(frame, measurements)
                 if calib is not None and not args.no_map:
                     _draw_minimap(frame, measurements, calib, cfg.geometry.max_range_m)
 
                 mode_tag = f"cal={calib.camera_id}" if calib is not None else "no-calib"
-                status_text = f"FPS: {rolling_fps:.1f} | Objs: {len(measurements)} | {mode_tag} | conf={cfg.detector.conf}"
+                grid_tag = " | grid:ON" if show_grid else ""
+                objects_total, objects_too_close = count_proximity(measurements)
+                status_text = (
+                    f"FPS: {rolling_fps:.1f} | Objs: {objects_total} | "
+                    f"TooClose: {objects_too_close} | {mode_tag}{grid_tag} | conf={cfg.detector.conf}"
+                )
                 cv2.putText(
                     frame,
                     status_text,
@@ -365,6 +432,9 @@ def main() -> int:
                 if key == ord("q"):
                     logger.info("Quit key pressed.")
                     break
+                elif key == ord("g"):
+                    show_grid = not show_grid
+                    logger.info(f"Ground grid overlay toggled: {'ON' if show_grid else 'OFF'}")
                 if cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1:
                     logger.info("Window closed.")
                     break
