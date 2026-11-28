@@ -18,7 +18,7 @@ STATE_UNKNOWN = "UNKNOWN"
 
 DEFAULT_THRESHOLDS_M: dict[str, float] = {
     "person": 3.0,
-    "two_wheeler": 3.0,
+    "two_wheeler": 4.0,
     "car": 8.0,
 }
 
