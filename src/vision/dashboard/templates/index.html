@@ -420,69 +420,71 @@
       });
     });
 
-    const socket = io();
+    const socket = typeof io === "function" ? io() : null;
 
-    socket.on("connect", () => {
-      connPill.textContent = "Connected";
-      connPill.className = "pill ok";
-    });
+    if (socket) {
+      socket.on("connect", () => {
+        connPill.textContent = "Connected";
+        connPill.className = "pill ok";
+      });
 
-    socket.on("disconnect", () => {
-      connPill.textContent = "Disconnected";
-      connPill.className = "pill bad";
-      streamLost.classList.add("visible");
-    });
+      socket.on("disconnect", () => {
+        connPill.textContent = "Disconnected";
+        connPill.className = "pill bad";
+        streamLost.classList.add("visible");
+      });
 
-    socket.on("frame_data", (data) => {
-      lastDataAt = Date.now();
-      const streamIsOk = Boolean(data.stream_ok);
-      streamLost.classList.toggle("visible", !streamIsOk);
+      socket.on("frame_data", (data) => {
+        lastDataAt = Date.now();
+        const streamIsOk = Boolean(data.stream_ok);
+        streamLost.classList.toggle("visible", !streamIsOk);
 
-      if (data.jpeg) {
-        videoImg.src = "data:image/jpeg;base64," + data.jpeg;
-      }
+        if (data.jpeg) {
+          videoImg.src = "data:image/jpeg;base64," + data.jpeg;
+        }
 
-      fpsVal.textContent = Number(data.fps || 0).toFixed(1);
-      const objects = Array.isArray(data.objects) ? data.objects : [];
-      objsVal.textContent = String(objects.length);
+        fpsVal.textContent = Number(data.fps || 0).toFixed(1);
+        const objects = Array.isArray(data.objects) ? data.objects : [];
+        objsVal.textContent = String(objects.length);
 
-      const tooCloseCount = objects.filter((o) => o.proximity === "TOO_CLOSE").length;
-      closeVal.textContent = String(tooCloseCount);
+        const tooCloseCount = objects.filter((o) => o.proximity === "TOO_CLOSE").length;
+        closeVal.textContent = String(tooCloseCount);
 
-      if (tooCloseCount > 0) {
-        alertBanner.textContent = `ALERT: ${tooCloseCount} object(s) TOO CLOSE!`;
-        alertBanner.classList.add("visible");
-      } else {
-        alertBanner.classList.remove("visible");
-      }
+        if (tooCloseCount > 0) {
+          alertBanner.textContent = `ALERT: ${tooCloseCount} object(s) TOO CLOSE!`;
+          alertBanner.classList.add("visible");
+        } else {
+          alertBanner.classList.remove("visible");
+        }
 
-      if (objects.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" style="color: var(--muted);">No objects in view</td></tr>';
-        return;
-      }
+        if (objects.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="6" style="color: var(--muted);">No objects in view</td></tr>';
+          return;
+        }
 
-      tbody.innerHTML = objects.map((o) => {
-        const dist = o.distance_m !== null && o.distance_m !== undefined ? `${Number(o.distance_m).toFixed(2)} m` : "--";
-        const spd = o.speed_kmh !== null && o.speed_kmh !== undefined ? `${Number(o.speed_kmh).toFixed(1)} km/h` : "--";
-        const scls = o.speed_class || "--";
-        const prox = o.proximity || "UNKNOWN";
-        return `
-          <tr>
-            <td>#${o.id}</td>
-            <td>${o.cls}</td>
-            <td>${dist}</td>
-            <td><span class="badge ${prox}">${prox}</span></td>
-            <td>${spd}</td>
-            <td>${scls}</td>
-          </tr>
-        `;
-      }).join("");
-    });
+        tbody.innerHTML = objects.map((o) => {
+          const dist = o.distance_m !== null && o.distance_m !== undefined ? `${Number(o.distance_m).toFixed(2)} m` : "--";
+          const spd = o.speed_kmh !== null && o.speed_kmh !== undefined ? `${Number(o.speed_kmh).toFixed(1)} km/h` : "--";
+          const scls = o.speed_class || "--";
+          const prox = o.proximity || "UNKNOWN";
+          return `
+            <tr>
+              <td>#${o.id}</td>
+              <td>${o.cls}</td>
+              <td>${dist}</td>
+              <td><span class="badge ${prox}">${prox}</span></td>
+              <td>${spd}</td>
+              <td>${scls}</td>
+            </tr>
+          `;
+        }).join("");
+      });
 
-    socket.on("top_down_data", (td) => {
-      if (!toggleTopdown.checked) return;
-      drawTopDownMap(td);
-    });
+      socket.on("top_down_data", (td) => {
+        if (!toggleTopdown.checked) return;
+        drawTopDownMap(td);
+      });
+    }
 
     function drawTopDownMap(td) {
       const W = topdownCanvas.width;
@@ -571,30 +573,35 @@
     const calibTbody = document.getElementById("calib-tbody");
 
     let calibImg = null;
+    let calibSnapshotReady = false;
     let calibWidth = 640;
     let calibHeight = 360;
-    let calibWorldRows = [];
+    let calibWorldRows = [
+      { label: "P00", X: 0.0, Y: 2.0 }, { label: "P01", X: 0.5, Y: 2.0 }, { label: "P02", X: 1.0, Y: 2.0 },
+      { label: "P10", X: 0.0, Y: 2.5 }, { label: "P11", X: 0.5, Y: 2.5 }, { label: "P12", X: 1.0, Y: 2.5 },
+      { label: "P20", X: 0.0, Y: 3.0 }, { label: "P21", X: 0.5, Y: 3.0 }, { label: "P22", X: 1.0, Y: 3.0 },
+    ];
     let clickedPixels = [];
     let computedH = null;
     let previewGridLines = [];
 
     async function initCalibrationDefaults() {
-      const res = await fetch("/api/calibration/status");
-      const data = await res.json();
-      document.getElementById("cal-cam-id").value = data.camera_id || "phone_main";
-      document.getElementById("cal-cam-h").value = data.camera_height_m || 1.5;
-      if (Array.isArray(data.camera_xy) && data.camera_xy.length === 2) {
-        document.getElementById("cal-cam-x").value = data.camera_xy[0];
-        document.getElementById("cal-cam-y").value = data.camera_xy[1];
-      }
-      if (Array.isArray(data.default_points) && data.default_points.length > 0) {
-        calibWorldRows = data.default_points;
-      } else {
-        calibWorldRows = [
-          { label: "P00", X: 0.0, Y: 2.0 }, { label: "P01", X: 0.5, Y: 2.0 }, { label: "P02", X: 1.0, Y: 2.0 },
-          { label: "P10", X: 0.0, Y: 2.5 }, { label: "P11", X: 0.5, Y: 2.5 }, { label: "P12", X: 1.0, Y: 2.5 },
-          { label: "P20", X: 0.0, Y: 3.0 }, { label: "P21", X: 0.5, Y: 3.0 }, { label: "P22", X: 1.0, Y: 3.0 },
-        ];
+      try {
+        const res = await fetch("/api/calibration/status");
+        if (res.ok) {
+          const data = await res.json();
+          document.getElementById("cal-cam-id").value = data.camera_id || "phone_main";
+          document.getElementById("cal-cam-h").value = data.camera_height_m || 1.5;
+          if (Array.isArray(data.camera_xy) && data.camera_xy.length === 2) {
+            document.getElementById("cal-cam-x").value = data.camera_xy[0];
+            document.getElementById("cal-cam-y").value = data.camera_xy[1];
+          }
+          if (Array.isArray(data.default_points) && data.default_points.length > 0) {
+            calibWorldRows = data.default_points;
+          }
+        }
+      } catch (err) {
+        console.warn("Failed to load calibration defaults:", err);
       }
       renderCalibTable();
     }
@@ -633,9 +640,11 @@
       clickedPixels = [];
       computedH = null;
       previewGridLines = [];
+      calibSnapshotReady = false;
 
       calibImg = new Image();
       calibImg.onload = () => {
+        calibSnapshotReady = true;
         drawCalibCanvas();
         renderCalibTable();
         calibStatus.textContent = `Snapshot captured (${calibWidth}x${calibHeight}). Click point 1: ${calibWorldRows[0]?.label || "P0"}`;
@@ -676,8 +685,9 @@
     }
 
     calibCanvas.addEventListener("mousemove", (ev) => {
-      if (!calibImg) return;
+      if (!calibSnapshotReady || !calibImg) return;
       const rect = calibCanvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       const u = (ev.clientX - rect.left) * (calibWidth / rect.width);
       const v = (ev.clientY - rect.top) * (calibHeight / rect.height);
       const half = 18;
@@ -693,9 +703,16 @@
     });
 
     calibCanvas.addEventListener("click", (ev) => {
-      if (!calibImg) return;
-      if (clickedPixels.length >= calibWorldRows.length) return;
+      if (!calibSnapshotReady || !calibImg) {
+        calibStatus.textContent = "Please click 'Capture Snapshot' first before clicking points.";
+        return;
+      }
+      if (clickedPixels.length >= calibWorldRows.length) {
+        calibStatus.textContent = "All target points clicked! Click 'Compute H' or '+ Add Point'.";
+        return;
+      }
       const rect = calibCanvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       const u = (ev.clientX - rect.left) * (calibWidth / rect.width);
       const v = (ev.clientY - rect.top) * (calibHeight / rect.height);
       clickedPixels.push([u, v]);
