@@ -7,19 +7,22 @@
   <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
   <style>
     :root {
-      --bg: #0f172a;
-      --sidebar: #111827;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --green: #22c55e;
-      --red: #ef4444;
-      --yellow: #eab308;
+      color-scheme: light;
+      --bg: #f1f5f9;
+      --sidebar: #ffffff;
+      --card: #ffffff;
+      --inset: #f8fafc;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #0369a1;
+      --green: #15803d;
+      --red: #dc2626;
+      --yellow: #facc15;
       --gray: #64748b;
     }
     * { box-sizing: border-box; }
+    html { scrollbar-gutter: stable; }
     body {
       margin: 0;
       font-family: system-ui, -apple-system, sans-serif;
@@ -64,9 +67,9 @@
       font-size: 0.92rem;
       cursor: pointer;
     }
-    .nav-btn:hover { background: var(--card); }
+    .nav-btn:hover { background: var(--bg); }
     .nav-btn.active {
-      background: var(--card);
+      background: #e0f2fe;
       border-color: var(--accent);
       color: var(--accent);
       font-weight: 600;
@@ -109,37 +112,31 @@
     .pill.ok { border-color: var(--green); color: var(--green); }
     .pill.bad { border-color: var(--red); color: var(--red); }
 
-    .alert-banner {
-      display: none;
-      background: #991b1b;
-      border: 2px solid var(--red);
-      color: #fff;
-      padding: 10px 14px;
+    /* Always visible with a fixed height, so a state change never moves the page */
+    .alert-card {
+      height: 46px;
+      line-height: 42px;
+      padding: 0 14px;
+      margin-bottom: 14px;
+      border: 2px solid var(--green);
       border-radius: 8px;
+      background: #dcfce7;
+      color: #14532d;
       font-weight: 700;
-      margin-bottom: 14px;
       text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-    .alert-banner.visible { display: block; }
-    .stream-lost {
-      display: none;
-      background: #78350f;
-      border: 2px solid var(--yellow);
-      color: #fef3c7;
-      padding: 10px 14px;
-      border-radius: 8px;
-      font-weight: 600;
-      margin-bottom: 14px;
-      text-align: center;
-    }
-    .stream-lost.visible { display: block; }
+    .alert-card.danger { background: var(--red); border-color: #991b1b; color: #fff; }
+    .alert-card.lost { background: #fef3c7; border-color: #d97706; color: #78350f; }
 
     .view-section { display: none; }
     .view-section.active { display: block; }
 
     .live-grid {
       display: grid;
-      grid-template-columns: 1.45fr 1fr;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
       gap: 16px;
       align-items: start;
     }
@@ -156,7 +153,7 @@
       height: auto;
       display: block;
       border-radius: 6px;
-      background: #020617;
+      background: #e2e8f0;
       min-height: 240px;
     }
     #topdown-card { display: none; }
@@ -167,7 +164,7 @@
       height: auto;
       display: block;
       margin: 0 auto;
-      background: #0b1120;
+      background: var(--inset);
       border: 1px solid var(--border);
       border-radius: 6px;
     }
@@ -175,23 +172,26 @@
     table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
     th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-weight: 600; }
+    /* Long rows scroll inside the card instead of resizing the video */
+    .table-scroll { overflow-x: auto; }
+    .table-scroll th, .table-scroll td { white-space: nowrap; }
     .badge {
       display: inline-block;
       padding: 2px 8px;
       border-radius: 999px;
       font-size: 0.75rem;
       font-weight: 700;
-      color: #020617;
+      color: #fff;
     }
     .badge.SAFE { background: var(--green); }
     .badge.TOO_CLOSE { background: var(--red); color: #fff; }
-    .badge.OUT_OF_RANGE { background: var(--yellow); }
+    .badge.OUT_OF_RANGE { background: var(--yellow); color: #422006; }
     .badge.UNKNOWN { background: var(--gray); color: #fff; }
 
     /* Calibration View */
     .calib-grid {
       display: grid;
-      grid-template-columns: 1.45fr 1fr;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
       gap: 16px;
       align-items: start;
     }
@@ -200,7 +200,7 @@
       width: 100%;
       height: auto;
       display: block;
-      background: #020617;
+      background: #e2e8f0;
       border: 1px solid var(--border);
       border-radius: 6px;
       cursor: crosshair;
@@ -210,12 +210,12 @@
       height: 140px;
       border: 2px solid var(--accent);
       border-radius: 6px;
-      background: #020617;
+      background: #e2e8f0;
       display: block;
     }
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
     .btn {
-      background: #334155;
+      background: #e2e8f0;
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 6px;
@@ -223,9 +223,11 @@
       font-size: 0.85rem;
       cursor: pointer;
     }
-    .btn:hover { background: #475569; }
-    .btn.primary { background: #0284c7; border-color: var(--accent); font-weight: 600; }
-    .btn.success { background: #16a34a; border-color: var(--green); font-weight: 600; }
+    .btn:hover { background: #cbd5e1; }
+    .btn.primary { background: #0369a1; border-color: #075985; color: #fff; font-weight: 600; }
+    .btn.primary:hover { background: #075985; }
+    .btn.success { background: #15803d; border-color: #166534; color: #fff; font-weight: 600; }
+    .btn.success:hover { background: #166534; }
     .form-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -235,7 +237,7 @@
     }
     .form-grid label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); }
     .form-grid input, .pt-input {
-      background: #0f172a;
+      background: var(--inset);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 4px;
@@ -247,7 +249,7 @@
       font-size: 0.84rem;
       padding: 8px 10px;
       border-radius: 6px;
-      background: #0f172a;
+      background: var(--inset);
       border: 1px solid var(--border);
       margin-top: 8px;
       color: var(--accent);
@@ -256,7 +258,7 @@
     @media (max-width: 960px) {
       body { flex-direction: column; }
       .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
-      .live-grid, .calib-grid { grid-template-columns: 1fr; }
+      .live-grid, .calib-grid { grid-template-columns: minmax(0, 1fr); }
     }
   </style>
 </head>
@@ -294,8 +296,7 @@
       </div>
     </header>
 
-    <div id="alert-banner" class="alert-banner"></div>
-    <div id="stream-lost" class="stream-lost">Stream lost — waiting for camera frames...</div>
+    <div id="alert-card" class="alert-card lost" role="status">Waiting for camera frames...</div>
 
     <!-- LIVE MONITOR VIEW -->
     <section id="view-live" class="view-section active">
@@ -313,6 +314,7 @@
 
           <div class="card">
             <h2>Tracked Objects</h2>
+            <div class="table-scroll">
             <table>
               <thead>
                 <tr>
@@ -328,6 +330,7 @@
                 <tr><td colspan="6" style="color: var(--muted);">Waiting for objects...</td></tr>
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       </div>
@@ -389,8 +392,7 @@
     const fpsVal = document.getElementById("fps-val");
     const objsVal = document.getElementById("objs-val");
     const closeVal = document.getElementById("close-val");
-    const alertBanner = document.getElementById("alert-banner");
-    const streamLost = document.getElementById("stream-lost");
+    const alertCard = document.getElementById("alert-card");
     const videoImg = document.getElementById("video-frame");
     const tbody = document.getElementById("obj-tbody");
     const topdownCard = document.getElementById("topdown-card");
@@ -400,6 +402,20 @@
     const toggleGrid = document.getElementById("toggle-grid");
 
     let lastDataAt = Date.now();
+
+    function setAlertCard(streamOk, tooCloseCount) {
+      let state = "";
+      let text = "0 alerts - all clear";
+      if (!streamOk) {
+        state = " lost";
+        text = "Stream lost - waiting for camera frames...";
+      } else if (tooCloseCount > 0) {
+        state = " danger";
+        text = `${tooCloseCount} alert${tooCloseCount === 1 ? "" : "s"} - object${tooCloseCount === 1 ? "" : "s"} TOO CLOSE`;
+      }
+      alertCard.className = "alert-card" + state;
+      if (alertCard.textContent !== text) alertCard.textContent = text;
+    }
 
     function switchView(name) {
       document.querySelectorAll(".view-section").forEach((el) => el.classList.remove("active"));
@@ -431,13 +447,11 @@
       socket.on("disconnect", () => {
         connPill.textContent = "Disconnected";
         connPill.className = "pill bad";
-        streamLost.classList.add("visible");
+        setAlertCard(false, 0);
       });
 
       socket.on("frame_data", (data) => {
         lastDataAt = Date.now();
-        const streamIsOk = Boolean(data.stream_ok);
-        streamLost.classList.toggle("visible", !streamIsOk);
 
         if (data.jpeg) {
           videoImg.src = "data:image/jpeg;base64," + data.jpeg;
@@ -450,12 +464,7 @@
         const tooCloseCount = objects.filter((o) => o.proximity === "TOO_CLOSE").length;
         closeVal.textContent = String(tooCloseCount);
 
-        if (tooCloseCount > 0) {
-          alertBanner.textContent = `ALERT: ${tooCloseCount} object(s) TOO CLOSE!`;
-          alertBanner.classList.add("visible");
-        } else {
-          alertBanner.classList.remove("visible");
-        }
+        setAlertCard(Boolean(data.stream_ok), tooCloseCount);
 
         if (objects.length === 0) {
           tbody.innerHTML = '<tr><td colspan="6" style="color: var(--muted);">No objects in view</td></tr>';
@@ -489,7 +498,7 @@
     function drawTopDownMap(td) {
       const W = topdownCanvas.width;
       const H = topdownCanvas.height;
-      topdownCtx.fillStyle = "#0b1120";
+      topdownCtx.fillStyle = "#f8fafc";
       topdownCtx.fillRect(0, 0, W, H);
 
       const cam = td.camera_xy || [1.0, 0.0];
@@ -524,14 +533,14 @@
         const cys = wpts.map((p) => p[1]);
         const [x1, y1] = toPx(Math.min(...cxs), Math.max(...cys));
         const [x2, y2] = toPx(Math.max(...cxs), Math.min(...cys));
-        topdownCtx.strokeStyle = "#334155";
+        topdownCtx.strokeStyle = "#64748b";
         topdownCtx.lineWidth = 1.5;
         topdownCtx.strokeRect(x1, y1, x2 - x1, y2 - y1);
       }
 
       // Camera marker
       const [cx, cy] = toPx(cam[0], cam[1]);
-      topdownCtx.fillStyle = "#38bdf8";
+      topdownCtx.fillStyle = "#0369a1";
       topdownCtx.beginPath();
       topdownCtx.moveTo(cx, cy - 8);
       topdownCtx.lineTo(cx - 6, cy + 5);
@@ -545,9 +554,9 @@
       objs.forEach((o) => {
         if (!o.world_xy) return;
         const [ox, oy] = toPx(o.world_xy[0], o.world_xy[1]);
-        let col = "#22c55e";
-        if (o.proximity === "TOO_CLOSE") col = "#ef4444";
-        else if (!o.in_range || o.proximity === "OUT_OF_RANGE") col = "#eab308";
+        let col = "#15803d";
+        if (o.proximity === "TOO_CLOSE") col = "#dc2626";
+        else if (!o.in_range || o.proximity === "OUT_OF_RANGE") col = "#a16207";
 
         topdownCtx.fillStyle = col;
         topdownCtx.beginPath();
@@ -560,7 +569,7 @@
 
     setInterval(() => {
       if (Date.now() - lastDataAt > 3000) {
-        streamLost.classList.add("visible");
+        setAlertCard(false, 0);
       }
     }, 500);
 
@@ -798,7 +807,7 @@
         calibStatus.textContent = "Save failed: " + data.error;
         return;
       }
-      calibStatus.textContent = `Saved calibration to ${data.path} (active immediately)!`;
+      calibStatus.textContent = `Saved calibration to ${data.path} (${data.active ? "active immediately" : "restart the dashboard to use it"})!`;
     }
 
     initCalibrationDefaults();

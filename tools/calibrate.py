@@ -25,6 +25,7 @@ import numpy as np
 from vision.calibration import (
     CalibrationData,
     compute_homography,
+    existing_focal_px,
     leave_one_out_errors,
     pixel_to_world,
     reprojection_errors,
@@ -283,6 +284,7 @@ class CalibrationSession:
             world_pts=w_pts,
             camera_xy=self.camera_xy,
             camera_height_m=self.camera_height_m,
+            focal_px=existing_focal_px(self.output_path, w, h),
             notes=f"Calibrated via tools/calibrate.py with {len(p_pts)} grid points",
         )
         calib_data.save_json(self.output_path)
@@ -455,7 +457,8 @@ def _acquire_frame(
         while True:
             frame, _ = source.read()
             if frame is None:
-                cv2.waitKey(10)
+                if (cv2.waitKey(10) & 0xFF) == ord("q"):
+                    break
                 continue
 
             preview = frame.copy()

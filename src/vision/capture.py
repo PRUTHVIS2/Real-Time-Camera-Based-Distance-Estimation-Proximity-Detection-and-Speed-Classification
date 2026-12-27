@@ -106,12 +106,19 @@ class WebcamSource(FrameSource):
 class RtspSource(FrameSource):
     """Threaded RTSP stream reader that maintains only the freshest frame and auto-reconnects."""
 
-    def __init__(self, url: str, retry_interval_s: float = 2.0, transport: str = "tcp") -> None:
+    def __init__(
+        self,
+        url: str,
+        retry_interval_s: float = 2.0,
+        transport: str = "tcp",
+        read_timeout_s: float = 1.0,
+    ) -> None:
         self.url = url
+        self.read_timeout_s = read_timeout_s
         self.retry_interval_s = retry_interval_s
         self.transport = transport
 
-        self._lock = threading.Lock()
+        self._frame_ready = threading.Condition()
         self._latest_frame: np.ndarray | None = None
         self._latest_t: float = 0.0
         self._is_connected = False
@@ -159,15 +166,18 @@ class RtspSource(FrameSource):
             if not ret or frame is None:
                 logger.warning("RTSP read failed, reconnecting...")
                 self._is_connected = False
+                with self._frame_ready:
+                    self._latest_frame = None
                 if cap is not None:
                     cap.release()
                     cap = None
                 self._stop_event.wait(self.retry_interval_s)
                 continue
 
-            with self._lock:
+            with self._frame_ready:
                 self._latest_frame = frame
                 self._latest_t = t_capture
+                self._frame_ready.notify_all()
 
         if cap is not None and cap.isOpened():
             cap.release()
@@ -175,16 +185,28 @@ class RtspSource(FrameSource):
         logger.info("RTSP capture worker stopped")
 
     def read(self) -> Tuple[np.ndarray | None, float]:
-        with self._lock:
-            if self._latest_frame is None:
+        """Wait for a frame not returned before; each captured frame is delivered at most once.
+
+        Returns (None, now) if no new frame arrives within read_timeout_s (stream lost).
+        """
+        with self._frame_ready:
+            self._frame_ready.wait_for(
+                lambda: self._latest_frame is not None or self._stop_event.is_set(),
+                timeout=self.read_timeout_s,
+            )
+            frame = self._latest_frame
+            if frame is None:
                 return None, time.monotonic()
-            return self._latest_frame.copy(), self._latest_t
+            self._latest_frame = None
+            return frame, self._latest_t
 
     def close(self) -> None:
         self._stop_event.set()
+        with self._frame_ready:
+            self._frame_ready.notify_all()
         if self._thread.is_alive():
             self._thread.join(timeout=3.0)
-        with self._lock:
+        with self._frame_ready:
             self._latest_frame = None
         self._is_connected = False
         logger.info("RtspSource closed")

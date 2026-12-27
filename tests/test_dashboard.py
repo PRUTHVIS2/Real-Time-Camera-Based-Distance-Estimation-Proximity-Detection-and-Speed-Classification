@@ -5,8 +5,14 @@ from __future__ import annotations
 import base64
 import time
 
+import numpy as np
+import pytest
+
+from vision.calibration import CalibrationData
+from vision.capture import FrameSource
 from vision.config import AppConfig, DashboardConfig
 from vision.dashboard.app import FakePipeline, create_dashboard_app
+from vision.pipeline import VisionPipeline
 
 
 def _make_test_cfg(max_send_fps: int = 10) -> AppConfig:
@@ -171,7 +177,9 @@ def test_p7_a6_pipeline_stop_emits_stream_ok_false():
 def test_sidebar_top_down_and_web_calibration_apis(tmp_path):
     """Sidebar UI, top_down_data event, grid toggle, and web calibration endpoints work."""
     cfg = _make_test_cfg(max_send_fps=15)
-    app, socketio, runner = create_dashboard_app(cfg=cfg, fake_pipeline=FakePipeline(fps=25.0))
+    app, socketio, runner = create_dashboard_app(
+        cfg=cfg, fake_pipeline=FakePipeline(fps=25.0), calibration_dir=tmp_path
+    )
     http = app.test_client()
     sock = socketio.test_client(app)
 
@@ -211,7 +219,7 @@ def test_sidebar_top_down_and_web_calibration_apis(tmp_path):
     assert comp["mean_error_m"] < 1e-4
 
     # Save calibration JSON to tmp_path
-    out_json = tmp_path / "web_calib.json"
+    out_json = tmp_path / "test_cam.json"
     r_save = http.post(
         "/api/calibration/save",
         json={
@@ -223,7 +231,6 @@ def test_sidebar_top_down_and_web_calibration_apis(tmp_path):
             "world_pts": w_pts,
             "camera_xy": [0.5, 0.0],
             "camera_height_m": 1.5,
-            "output_path": str(out_json),
         },
     )
     assert r_save.status_code == 200
@@ -242,3 +249,110 @@ def test_sidebar_top_down_and_web_calibration_apis(tmp_path):
     assert len(td_pkts) >= 1
     assert "objects" in td_pkts[-1]["args"][0]
 
+
+
+class _StubSource(FrameSource):
+    """Delivers blank 640x360 frames until `lost` is set."""
+
+    def __init__(self):
+        self.lost = False
+
+    def read(self):
+        time.sleep(0.01)
+        frame = None if self.lost else np.zeros((360, 640, 3), dtype=np.uint8)
+        return frame, time.monotonic()
+
+    def close(self):
+        pass
+
+
+class _NoDetections:
+    def track(self, frame):
+        return []
+
+
+def _calib_payload(width=640, height=360, camera_id="cam"):
+    return {
+        "camera_id": camera_id,
+        "image_width": width,
+        "image_height": height,
+        "H": np.eye(3).tolist(),
+        "pixel_pts": [[0, 0], [1, 0], [0, 1], [1, 1]],
+        "world_pts": [[0, 0], [1, 0], [0, 1], [1, 1]],
+        "camera_xy": [0.5, 0.0],
+        "camera_height_m": 1.5,
+    }
+
+
+def test_wrong_resolution_calibration_is_reported_and_fixable_from_web(tmp_path):
+    """A mismatched calibration keeps video alive, shows in /health, and can be replaced."""
+    pipe = VisionPipeline(
+        AppConfig(), CalibrationData(**_calib_payload(1920, 1080)), detector=_NoDetections()
+    )
+    app, _, runner = create_dashboard_app(
+        source=_StubSource(), pipeline=pipe, calibration_dir=tmp_path
+    )
+    http = app.test_client()
+    runner.start()
+    try:
+        time.sleep(0.2)
+        health = http.get("/health").get_json()
+        assert health["pipeline_running"] is True
+        assert health["status"] == "error"
+        assert "size mismatch" in health["pipeline_error"]
+        assert http.post("/api/calibration/snapshot").status_code == 200
+
+        saved = http.post("/api/calibration/save", json=_calib_payload()).get_json()
+        assert saved["ok"] is True and saved["active"] is True
+        time.sleep(0.2)
+        assert http.get("/health").get_json()["status"] == "ok"
+    finally:
+        runner.stop()
+
+
+def test_source_without_frames_reports_stream_lost_then_recovers():
+    source = _StubSource()
+    _, _, runner = create_dashboard_app(source=source)
+    runner.start()
+    try:
+        time.sleep(0.2)
+        assert runner.stream_ok is True
+        source.lost = True
+        time.sleep(0.2)
+        assert runner.stream_ok is False
+        assert runner.latest_fps == 0.0
+        source.lost = False
+        time.sleep(0.2)
+        assert runner.stream_ok is True
+    finally:
+        runner.stop()
+
+
+@pytest.mark.parametrize("camera_id", ["../evil", "/abs/evil", "a.b", ""])
+def test_calibration_save_rejects_unsafe_camera_id(tmp_path, camera_id):
+    app, _, _ = create_dashboard_app(calibration_dir=tmp_path / "cal")
+    resp = app.test_client().post("/api/calibration/save", json=_calib_payload(camera_id=camera_id))
+    assert resp.status_code == 400
+    assert list(tmp_path.rglob("*.json")) == []
+
+
+def test_calibration_save_ignores_output_path_and_rejects_bad_h(tmp_path):
+    app, _, _ = create_dashboard_app(calibration_dir=tmp_path / "cal")
+    http = app.test_client()
+    outside = tmp_path / "outside.json"
+    resp = http.post("/api/calibration/save", json={**_calib_payload(), "output_path": str(outside)})
+    assert resp.status_code == 200
+    assert not outside.exists()
+    assert (tmp_path / "cal" / "cam.json").is_file()
+    assert http.post("/api/calibration/save", json={**_calib_payload(), "H": []}).status_code == 400
+
+
+def test_calibration_save_keeps_focal_px_at_same_resolution_only(tmp_path):
+    path = tmp_path / "cam.json"
+    CalibrationData(**_calib_payload(), focal_px=1247.1).save_json(path)
+    app, _, _ = create_dashboard_app(calibration_dir=tmp_path)
+    http = app.test_client()
+    http.post("/api/calibration/save", json=_calib_payload())
+    assert CalibrationData.load_json(path).focal_px == 1247.1
+    http.post("/api/calibration/save", json=_calib_payload(1280, 720))
+    assert CalibrationData.load_json(path).focal_px is None

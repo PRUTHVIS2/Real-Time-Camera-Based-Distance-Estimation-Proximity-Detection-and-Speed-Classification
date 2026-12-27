@@ -125,6 +125,13 @@ def main() -> int:
         while True:
             frame, t_capture = source.read()
             if frame is None:
+                # Stream lost: still honour --duration and 'q' while waiting for it to return
+                if args.duration is not None and (time.monotonic() - record_start_t) >= args.duration:
+                    logger.warning("Target duration reached while the stream was unavailable.")
+                    break
+                if not args.no_preview and (cv2.waitKey(1) & 0xFF) == ord("q"):
+                    logger.info("Stop requested by user.")
+                    break
                 time.sleep(0.01)
                 continue
 

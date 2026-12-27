@@ -87,3 +87,40 @@ def test_create_source_factory(sample_video_file: Path):
     assert isinstance(s_rtsp, RtspSource)
     s_rtsp.close()
 
+
+
+class _FakeStream:
+    """VideoCapture stand-in that yields n frames, then fails like a dropped stream."""
+
+    def __init__(self, n_frames: int):
+        self.remaining = n_frames
+
+    def isOpened(self):
+        return True
+
+    def read(self):
+        time.sleep(0.02)
+        if self.remaining == 0:
+            return False, None
+        self.remaining -= 1
+        return True, np.zeros((4, 4, 3), dtype=np.uint8)
+
+    def release(self):
+        pass
+
+
+def test_rtsp_source_never_repeats_frames_and_recovers_after_drop(monkeypatch):
+    """Each frame is returned once; a dropped stream gives None, then frames resume."""
+    streams = [_FakeStream(10), None, _FakeStream(500)]
+    monkeypatch.setattr(RtspSource, "_open_capture", lambda self: streams.pop(0) if streams else None)
+    source = RtspSource("rtsp://fake", retry_interval_s=0.2, read_timeout_s=0.1)
+    try:
+        results = [source.read() for _ in range(25)]
+    finally:
+        source.close()
+
+    times = [t for frame, t in results if frame is not None]
+    assert len(times) == len(set(times))
+    got_frame = [frame is not None for frame, _ in results]
+    first_loss = got_frame.index(False, got_frame.index(True))
+    assert True in got_frame[first_loss:]

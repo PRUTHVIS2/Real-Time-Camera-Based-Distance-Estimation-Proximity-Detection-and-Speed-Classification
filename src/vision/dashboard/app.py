@@ -11,6 +11,7 @@ import base64
 import collections
 import csv
 import logging
+import re
 import threading
 import time
 from pathlib import Path
@@ -24,6 +25,7 @@ from flask_socketio import SocketIO
 from vision.calibration import (
     CalibrationData,
     compute_homography,
+    existing_focal_px,
     leave_one_out_errors,
     reprojection_errors,
     world_to_pixel,
@@ -42,6 +44,9 @@ CLASS_COLORS: dict[str, tuple[int, int, int]] = {
     "car": (0, 200, 255),
 }
 DEFAULT_COLOR: tuple[int, int, int] = (200, 200, 200)
+
+# camera_id becomes a file name, so path separators and dots are not allowed
+CAMERA_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class LatestFrameSlot:
@@ -293,6 +298,7 @@ class DashboardRunner:
         self._camera_connected = fake_pipeline is not None
         self._stream_ok = False
         self._latest_fps = 0.0
+        self._pipeline_error: str | None = None
         self._frames_processed = 0
         self._last_emitted_seq = 0
         self._emitted_stream_lost = False
@@ -317,6 +323,11 @@ class DashboardRunner:
     @property
     def latest_fps(self) -> float:
         return self._latest_fps
+
+    @property
+    def pipeline_error(self) -> str | None:
+        """Message of the current frame-processing failure, or None when healthy."""
+        return self._pipeline_error
 
     @property
     def frames_processed(self) -> int:
@@ -374,7 +385,35 @@ class DashboardRunner:
             },
         )
 
+    def _process_frame(
+        self, frame: np.ndarray, t_capture: float
+    ) -> tuple[list[Measurement], CalibrationData | None]:
+        """Run the vision pipeline; on failure record the error and return no measurements.
+
+        The loop must survive failures (e.g. a calibration for another resolution) so the
+        video and the web calibration tool stay usable to fix them.
+        """
+        if self.pipeline is None:
+            return [], None
+        try:
+            measurements = self.pipeline.process_frame(frame, t_capture)
+        except Exception as exc:
+            message = str(exc) or type(exc).__name__
+            if message != self._pipeline_error:
+                logger.exception("Frame processing failed; showing video without measurements.")
+            self._pipeline_error = message
+            return [], None
+        self._pipeline_error = None
+        return measurements, self.pipeline.calibration
+
     def _pipeline_loop(self) -> None:
+        try:
+            self._run_pipeline_loop()
+        finally:
+            self._is_running = False
+            self._stream_ok = False
+
+    def _run_pipeline_loop(self) -> None:
         fps_hist: collections.deque[float] = collections.deque(maxlen=30)
         last_t = time.perf_counter()
 
@@ -389,6 +428,8 @@ class DashboardRunner:
                 if frame is None:
                     self._camera_connected = getattr(self.source, "is_connected", False)
                     self._stream_ok = False
+                    self._latest_fps = 0.0
+                    fps_hist.clear()
                     # Publish stream_ok=False so clients see stream lost
                     blank = np.zeros((360, 640, 3), dtype=np.uint8)
                     self.slot.publish(blank, [], t_capture, 0.0, False)
@@ -397,12 +438,7 @@ class DashboardRunner:
 
                 self._camera_connected = getattr(self.source, "is_connected", True)
                 self._stream_ok = True
-                if self.pipeline is not None:
-                    measurements = self.pipeline.process_frame(frame, t_capture)
-                    calib = self.pipeline.calibration
-                else:
-                    measurements = []
-                    calib = None
+                measurements, calib = self._process_frame(frame, t_capture)
             else:
                 break
 
@@ -424,10 +460,18 @@ class DashboardRunner:
                 calib=calib,
                 show_grid=self.show_grid,
             )
+            if self._pipeline_error is not None:
+                cv2.putText(
+                    annotated,
+                    f"ERROR: {self._pipeline_error}",
+                    (12, 56),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.55,
+                    (0, 0, 255),
+                    2,
+                    cv2.LINE_AA,
+                )
             self.slot.publish(annotated, measurements, t_capture, self._latest_fps, True)
-
-        self._is_running = False
-        self._stream_ok = False
 
     def _emitter_loop(self) -> None:
         min_interval = 1.0 / max(1, self.cfg.dashboard.max_send_fps)
@@ -495,6 +539,7 @@ def create_dashboard_app(
     pipeline: VisionPipeline | None = None,
     fake_pipeline: FakePipeline | None = None,
     show_grid: bool = False,
+    calibration_dir: str | Path = "data/calibration",
 ) -> tuple[Flask, SocketIO, DashboardRunner]:
     """Create the Flask app, SocketIO instance, and DashboardRunner."""
     app_cfg = cfg or AppConfig()
@@ -502,7 +547,7 @@ def create_dashboard_app(
     app = Flask(__name__, template_folder=str(template_dir))
     app.config["SECRET_KEY"] = "minor-project-dashboard"
 
-    socketio = SocketIO(app, async_mode="threading", cors_allowed_origins="*")
+    socketio = SocketIO(app, async_mode="threading")
     runner = DashboardRunner(
         cfg=app_cfg,
         socketio=socketio,
@@ -523,7 +568,8 @@ def create_dashboard_app(
     @app.route("/health")
     def health():
         return jsonify({
-            "status": "ok",
+            "status": "ok" if runner.pipeline_error is None else "error",
+            "pipeline_error": runner.pipeline_error,
             "pipeline_running": runner.is_running,
             "fps": round(runner.latest_fps, 2),
             "camera_connected": runner.camera_connected,
@@ -543,7 +589,7 @@ def create_dashboard_app(
     def calibration_status():
         calib = runner.pipeline.calibration if runner.pipeline is not None else None
         cam_id = calib.camera_id if calib is not None else app_cfg.camera.camera_id
-        points_csv = Path(f"data/calibration/{cam_id}_points.csv")
+        points_csv = Path(calibration_dir) / f"{cam_id}_points.csv"
         default_points: list[dict[str, Any]] = []
         if points_csv.is_file():
             with open(points_csv, "r", encoding="utf-8") as f:
@@ -641,25 +687,33 @@ def create_dashboard_app(
     def calibration_save():
         body = request.get_json(silent=True) or {}
         camera_id = str(body.get("camera_id", app_cfg.camera.camera_id)).strip()
-        if not camera_id:
-            return jsonify({"ok": False, "error": "camera_id is required"}), 400
+        if not CAMERA_ID_PATTERN.fullmatch(camera_id):
+            return jsonify({
+                "ok": False,
+                "error": "camera_id may only contain letters, digits, '-' and '_'",
+            }), 400
+        out_path = Path(calibration_dir) / f"{camera_id}.json"
 
         try:
+            H = np.asarray(body["H"], dtype=np.float64)
+            if H.shape != (3, 3) or not np.all(np.isfinite(H)):
+                raise ValueError("H must be a finite 3x3 matrix")
+            width, height = int(body["image_width"]), int(body["image_height"])
             calib_data = CalibrationData(
                 camera_id=camera_id,
-                image_width=int(body["image_width"]),
-                image_height=int(body["image_height"]),
-                H=body["H"],
+                image_width=width,
+                image_height=height,
+                H=H.tolist(),
                 pixel_pts=body["pixel_pts"],
                 world_pts=body["world_pts"],
                 camera_xy=[float(body["camera_xy"][0]), float(body["camera_xy"][1])],
                 camera_height_m=float(body["camera_height_m"]),
+                focal_px=existing_focal_px(out_path, width, height),
                 notes=str(body.get("notes", "Calibrated via Web Dashboard")),
             )
         except Exception as exc:
             return jsonify({"ok": False, "error": f"Invalid calibration payload: {exc}"}), 400
 
-        out_path = Path(body.get("output_path") or f"data/calibration/{camera_id}.json")
         calib_data.save_json(out_path)
 
         # Hot-reload into active pipeline if present
@@ -667,6 +721,11 @@ def create_dashboard_app(
             runner.pipeline._calibration = calib_data
             runner.pipeline._resolution_verified = False
 
-        return jsonify({"ok": True, "path": str(out_path), "camera_id": camera_id})
+        return jsonify({
+            "ok": True,
+            "path": str(out_path),
+            "camera_id": camera_id,
+            "active": runner.pipeline is not None,
+        })
 
     return app, socketio, runner

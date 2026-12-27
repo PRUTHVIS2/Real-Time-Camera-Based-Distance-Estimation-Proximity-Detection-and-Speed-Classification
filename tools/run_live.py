@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 
 from vision.calibration import CalibrationData, world_to_pixel
-from vision.capture import create_source
+from vision.capture import FileSource, create_source
 from vision.config import load_config
 from vision.detector import YoloDetector
 from vision.merge import RiderMerger
@@ -336,7 +336,7 @@ def main() -> int:
         while True:
             frame, t_capture = source.read()
             if frame is None:
-                if isinstance(source_val, str) and not source_val.startswith("rtsp"):
+                if isinstance(source, FileSource):
                     logger.info("End of file reached.")
                     break
                 time.sleep(0.01)

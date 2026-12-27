@@ -201,6 +201,19 @@ def leave_one_out_errors(
     }
 
 
+def existing_focal_px(path: str | Path, image_width: int, image_height: int) -> float | None:
+    """Return focal_px from the calibration at path, so recalibrating does not discard it.
+
+    Returns None if the file is missing, unreadable, or for another resolution
+    (focal length in pixels is only comparable at the same image size).
+    """
+    try:
+        previous = CalibrationData.load_json(path, verify_frame_size=(image_width, image_height))
+    except (OSError, ValueError, TypeError):
+        return None
+    return previous.focal_px
+
+
 @dataclass
 class CalibrationData:
     """Complete calibration parameters and metadata."""
